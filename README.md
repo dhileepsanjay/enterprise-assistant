@@ -87,6 +87,16 @@ On Windows without `make`, use the commands in the middle column.
 | Model key to paste | An **OpenAI** API key (`sk-...`). Model used: `gpt-4o-mini` (Chat Completions, JSON mode) for planning, SQL repair and answering. |
 | Embedding model | `BAAI/bge-small-en-v1.5`, running **locally inside the API container**. No key is needed, and nothing is sent to a provider. |
 
+**Using OpenRouter (or any other OpenAI-compatible API) instead of OpenAI.** Before `make up`, create a `.env`
+file next to `docker-compose.yml` with:
+
+```bash
+OPENAI_BASE_URL=https://openrouter.ai/api/v1
+OPENAI_MODEL=openai/gpt-4o-mini     # any OpenRouter model id that supports JSON output
+```
+
+Then paste the OpenRouter key (`sk-or-...`) into the UI. With no `.env`, the app uses OpenAI and `gpt-4o-mini`.
+
 The frontend is served by the backend from the same origin, so the "frontend URL" and the "backend URL" are
 the same, and CORS is closed by default. If the frontend is hosted separately, set `CORS_ORIGINS` to its exact origin.
 

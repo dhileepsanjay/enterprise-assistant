@@ -27,6 +27,7 @@ services:
       READONLY_DB_USER: assistant_ro
       READONLY_DB_PASSWORD: ${READONLY_DB_PASSWORD:-assistant_ro_local_only}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}   # any OpenAI-compatible API, e.g. OpenRouter
       TEST_USERS: ${TEST_USERS:-alice:alice-test-key-123,bob:bob-test-key-456}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       WORKER_DEMO_DELAY_SECONDS: ${WORKER_DEMO_DELAY_SECONDS:-2}

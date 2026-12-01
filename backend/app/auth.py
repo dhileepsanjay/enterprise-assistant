@@ -31,6 +31,6 @@ def model_key(x_model_api_key: str | None = Header(default=None)) -> str:
     """The key lives only in this request's scope. It is never stored, logged or echoed."""
     if not x_model_api_key or not x_model_api_key.strip():
         raise AppError(
-            400, "model_key_missing", "Missing model API key. Paste your OpenAI key in Settings (X-Model-Api-Key)."
+            400, "model_key_missing", "Missing model API key. Paste your model API key in Settings (X-Model-Api-Key)."
         )
     return x_model_api_key.strip()

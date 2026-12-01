@@ -37,7 +37,9 @@ def chat_json(api_key: str, system: str, user: str) -> dict:
 
     # Deliberately do not include the provider's response body: it can echo part of the key.
     if resp.status_code == 401:
-        raise AppError(400, "model_key_invalid", "The model API key was rejected by OpenAI. Check the key in Settings.")
+        raise AppError(400, "model_key_invalid", "The model API key was rejected by the model provider. Check the key in Settings.")
+    if resp.status_code == 402:
+        raise AppError(402, "model_no_credits", "The model provider says this key has no credits left.")
     if resp.status_code == 403:
         raise AppError(400, "model_key_forbidden", "The model API key is not allowed to use this model.")
     if resp.status_code == 429:
