@@ -21,6 +21,9 @@ READONLY_DB_PASSWORD = os.getenv("READONLY_DB_PASSWORD", "assistant_ro_local_onl
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 MODEL_TIMEOUT_SECONDS = _int("MODEL_TIMEOUT_SECONDS", 45)
+# Cap on output tokens per call. Our JSON replies are short; without a cap, providers such as OpenRouter
+# reserve credit for the model's maximum output and can refuse with HTTP 402 on a low balance.
+MODEL_MAX_TOKENS = _int("MODEL_MAX_TOKENS", 1000)
 
 # SQL safety limits
 SQL_STATEMENT_TIMEOUT_MS = _int("SQL_STATEMENT_TIMEOUT_MS", 5000)

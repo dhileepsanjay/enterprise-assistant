@@ -22,6 +22,7 @@ def chat_json(api_key: str, system: str, user: str) -> dict:
             json={
                 "model": config.OPENAI_MODEL,
                 "temperature": 0,
+                "max_tokens": config.MODEL_MAX_TOKENS,
                 "response_format": {"type": "json_object"},
                 "messages": [
                     {"role": "system", "content": system},
@@ -39,7 +40,7 @@ def chat_json(api_key: str, system: str, user: str) -> dict:
     if resp.status_code == 401:
         raise AppError(400, "model_key_invalid", "The model API key was rejected by the model provider. Check the key in Settings.")
     if resp.status_code == 402:
-        raise AppError(402, "model_no_credits", "The model provider says this key has no credits left.")
+        raise AppError(402, "model_no_credits", "The model provider says this key has no credits left (or not enough for this request). Add credits to the account.")
     if resp.status_code == 403:
         raise AppError(400, "model_key_forbidden", "The model API key is not allowed to use this model.")
     if resp.status_code == 429:
