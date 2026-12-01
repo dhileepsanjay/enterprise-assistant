@@ -20,7 +20,7 @@ up: ## Build and start Postgres + API (UI at http://localhost:8000)
 	@echo "  Ready:      $(URL)"
 	@echo "  API docs:   $(URL)/docs"
 	@echo "  User keys:  alice-test-key-123   bob-test-key-456"
-	@echo "  Model key:  paste your OpenAI key (sk-...) in the UI"
+	@echo "  Model key:  paste an OpenAI (sk-...) or OpenRouter (sk-or-...) key in the UI"
 
 down: ## Stop containers (keeps data)
 	$(COMPOSE) down
