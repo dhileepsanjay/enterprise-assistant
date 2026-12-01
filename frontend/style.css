@@ -53,6 +53,12 @@ code { background: rgba(127,127,127,.15); padding: 0 4px; border-radius: 4px; fo
 .pill.uploaded, .pill.processing { background: rgba(234,179,8,.2); color: #facc15; }
 .pill.processing::after { content: "…"; }
 
+/* dark, thin scrollbars inside the sidebar (avoids a white track on systems with classic scrollbars) */
+.sidebar, .docs { scrollbar-width: thin; scrollbar-color: #4b5563 transparent; }
+.sidebar::-webkit-scrollbar, .docs::-webkit-scrollbar { width: 8px; }
+.sidebar::-webkit-scrollbar-track, .docs::-webkit-scrollbar-track { background: transparent; }
+.sidebar::-webkit-scrollbar-thumb, .docs::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 4px; }
+
 /* ---------- buttons ---------- */
 .btn { border: 0; background: var(--accent); color: #fff; padding: 8px 14px; border-radius: 8px; font: inherit; cursor: pointer; }
 .btn:hover { background: var(--accent-2); }
