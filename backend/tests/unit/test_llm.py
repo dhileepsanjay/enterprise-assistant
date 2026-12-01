@@ -58,3 +58,19 @@ def test_json_array_is_rejected(monkeypatch):
     _capture(monkeypatch, content=json.dumps([1, 2]))
     with pytest.raises(AppError):
         llm.chat_json("sk-x", "s", "u")
+
+
+def test_fenced_json_is_accepted(monkeypatch):
+    _capture(monkeypatch, content='```json\n{"route": "sql"}\n```')
+    assert llm.chat_json("sk-x", "s", "u") == {"route": "sql"}
+
+
+def test_provider_error_with_http_200(monkeypatch):
+    def fake_post(url, headers, json, timeout):
+        return httpx.Response(200, json={"error": {"message": "upstream failed", "code": 502}},
+                              request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    with pytest.raises(AppError) as e:
+        llm.chat_json("sk-or-v1-x", "s", "u")
+    assert e.value.code == "model_unavailable"

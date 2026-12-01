@@ -103,6 +103,16 @@ def validate(raw: str) -> str:
     return sql
 
 
+def _unique_names(names: list[str]) -> list[str]:
+    """['id', 'id', 'name'] -> ['id', 'id_2', 'name'], so no column is lost when rows become dicts."""
+    seen: dict[str, int] = {}
+    out = []
+    for n in names:
+        seen[n] = seen.get(n, 0) + 1
+        out.append(n if seen[n] == 1 else f"{n}_{seen[n]}")
+    return out
+
+
 def execute(validated_sql: str) -> SqlResult:
     """Run an already-validated SELECT as the read-only role."""
     limit = config.SQL_MAX_ROWS
@@ -113,7 +123,7 @@ def execute(validated_sql: str) -> SqlResult:
                 conn.execute("SET TRANSACTION READ ONLY")
                 conn.execute(f"SET LOCAL statement_timeout = {int(config.SQL_STATEMENT_TIMEOUT_MS)}")
                 cur = conn.execute(wrapped)
-                columns = [d.name for d in cur.description]
+                columns = _unique_names([d.name for d in cur.description])
                 raw_rows = cur.fetchall()
     except psycopg.errors.QueryCanceled:
         raise SqlExecutionError(f"query exceeded the {config.SQL_STATEMENT_TIMEOUT_MS} ms timeout")

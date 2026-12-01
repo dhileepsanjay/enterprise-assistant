@@ -117,8 +117,9 @@ def _public(doc: dict) -> dict:
 
 
 @app.post("/documents", status_code=202)
-async def upload_document(file: UploadFile = File(...), user: User = Depends(current_user)):
-    data = await file.read(config.MAX_UPLOAD_BYTES + 1)
+def upload_document(file: UploadFile = File(...), user: User = Depends(current_user)):
+    # Plain `def`: FastAPI runs it in the thread pool, so the blocking DB calls don't stall the event loop.
+    data = file.file.read(config.MAX_UPLOAD_BYTES + 1)
     doc, duplicate = ingest.register_upload(user.id, file.filename or "upload", data)
     return {**_public(doc), "duplicate": duplicate}
 

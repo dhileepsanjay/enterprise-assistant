@@ -14,6 +14,16 @@ from .errors import AppError
 log = logging.getLogger(__name__)
 
 
+def _strip_fences(text: str) -> str:
+    """Some models wrap JSON in ```json ... ``` even in JSON mode."""
+    text = (text or "").strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+        if text.rstrip().endswith("```"):
+            text = text.rstrip()[:-3]
+    return text.strip()
+
+
 def provider_for(api_key: str) -> tuple[str, str, str]:
     """(provider name, base URL, model) for this key. OpenRouter keys start with 'sk-or-'."""
     if api_key.startswith("sk-or-"):
@@ -65,7 +75,15 @@ def chat_json(api_key: str, system: str, user: str) -> dict:
         raise AppError(502, "model_error", f"The model provider returned HTTP {resp.status_code}.")
 
     try:
-        content = resp.json()["choices"][0]["message"]["content"]
+        body = resp.json()
+    except ValueError:
+        raise AppError(502, "model_bad_output", "The model provider returned a response that was not JSON.")
+    if isinstance(body, dict) and body.get("error") and not body.get("choices"):
+        # OpenRouter reports upstream model failures as HTTP 200 with an "error" object.
+        raise AppError(503, "model_unavailable", "The model provider could not complete the request. Try again.")
+
+    try:
+        content = _strip_fences(body["choices"][0]["message"]["content"])
         data = json.loads(content)
         if not isinstance(data, dict):
             raise ValueError("not an object")

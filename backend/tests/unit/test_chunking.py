@@ -44,3 +44,8 @@ def test_title():
 def test_tsquery_sanitised():
     assert to_tsquery_text("refund window; DROP TABLE x' | !") == "refund | window | drop | table | x"
     assert to_tsquery_text("!!!") == ""
+
+
+def test_question_filler_dropped_only_when_asked():
+    assert to_tsquery_text("What does xyzzy mean?", drop_filler=True) == "what | does | xyzzy"
+    assert "mean" in to_tsquery_text("What does xyzzy mean?")

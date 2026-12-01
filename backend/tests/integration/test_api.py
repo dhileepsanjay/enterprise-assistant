@@ -138,11 +138,23 @@ def test_hybrid_route(client, fake_llm):
     assert "5 business days" in d["sources"][0]["excerpt"]
 
 
-def test_sources_fall_back_to_all_excerpts_when_none_cited(client, fake_llm):
+def test_citations_in_answer_text_become_sources(client, fake_llm):
     fake_llm.plan = {"route": "documents", "sql": None, "doc_query": "premium warranty months"}
-    fake_llm.answer = {"answer": "12 months.", "cited": [], "missing": []}
+    fake_llm.answer = {"answer": "12 months from delivery [D1].", "cited": [], "missing": []}
     d = ask(client, "How long is the premium warranty?").json()
-    assert len(d["sources"]) >= 1
+    assert [s["id"] for s in d["sources"]] == ["D1"]
+    fake_llm.answer = {"answer": "12 months [D1, D2].", "cited": [3], "missing": []}
+    d = ask(client, "How long is the premium warranty?").json()
+    assert [s["id"] for s in d["sources"]] == ["D1", "D2", "D3"]
+
+
+def test_uncited_answer_has_no_sources_and_says_so(client, fake_llm):
+    fake_llm.plan = {"route": "documents", "sql": None, "doc_query": "price"}
+    fake_llm.answer = {"answer": "The documents do not mention the stock price.", "cited": [],
+                       "missing": ["Stock price is not in the documents."]}
+    d = ask(client, "What is the stock price of the company?").json()
+    assert d["sources"] == []
+    assert "Stock price is not in the documents." in d["missing"]
 
 
 def test_model_missing_items_are_returned(client, fake_llm):
@@ -290,3 +302,48 @@ def test_vector_search_finds_paraphrases(client):
 
 def test_irrelevant_question_retrieves_nothing(client):
     assert retrieval.search(1, "what is the capital of France") == []
+
+
+# ---------------------------------------------------------------- regressions found in the bug sweep
+
+def test_duplicate_column_names_are_kept(client):
+    res = sql_guard.execute(sql_guard.validate(
+        "SELECT c.id, o.id FROM customers c JOIN orders o ON o.customer_id = c.id WHERE c.id = 1 ORDER BY o.id LIMIT 1"))
+    assert res.columns == ["id", "id_2"] and set(res.rows[0]) == {"id", "id_2"}
+
+
+def test_fenced_sql_from_planner_runs(client, fake_llm):
+    fake_llm.plan = {"route": "sql", "sql": f"```sql\n{Q1_SQL}\n```", "doc_query": None}
+    d = ask(client, "How many orders did Rahul Sharma place?").json()
+    assert d["rows"] == [{"orders": 4}] and "```" not in d["sql"]
+
+
+def test_short_question_gets_readable_error(client):
+    r = client.post("/ask", headers={**ALICE, **MODEL}, json={"question": "hi"})
+    assert r.status_code == 422 and "question" in r.json()["error"]["message"]
+
+
+def test_upload_filename_is_sanitised(client):
+    r = upload(client, ALICE, "../../itest-path.txt", unique_text("itest path").encode())
+    assert r.status_code == 202 and r.json()["filename"] == "itest-path.txt"
+
+
+def test_stale_worker_cannot_overwrite_newer_attempt(client):
+    """Worker A's lease expired and worker B reclaimed the doc (attempts 1 -> 2). A must write nothing."""
+    data = unique_text("itest fencing").encode() + b"Fencing clause.\n"
+    with db.admin_pool.connection() as conn:
+        row = conn.execute(
+            """INSERT INTO documents (owner_id, filename, content_type, size_bytes, sha256, content,
+                                      status, attempts, locked_at)
+               VALUES ((SELECT id FROM users WHERE name='alice'), 'itest-fence.txt', 'text/plain', %s,
+                       md5(random()::text), %s, 'processing', 2, now())
+               RETURNING id, owner_id, filename, content_type, content""",
+            (len(data), data),
+        ).fetchone()
+    stale = {**row, "attempts": 1}
+    ingest.process(stale)
+    with db.admin_pool.connection() as conn:
+        doc = conn.execute("SELECT status, attempts FROM documents WHERE id = %s", (row["id"],)).fetchone()
+        n = conn.execute("SELECT COUNT(*) AS n FROM chunks WHERE document_id = %s", (row["id"],)).fetchone()["n"]
+        conn.execute("UPDATE documents SET status = 'failed', locked_at = NULL WHERE id = %s", (row["id"],))
+    assert doc == {"status": "processing", "attempts": 2} and n == 0

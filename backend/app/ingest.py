@@ -32,6 +32,16 @@ _stop = threading.Event()
 PUBLIC_COLUMNS = "id, owner_id, filename, content_type, size_bytes, status, error, chunk_count, created_at, updated_at"
 
 
+def clean_filename(filename: str) -> str:
+    """Keep only the base name (browsers may send a path), drop control characters, cap the length."""
+    name = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(ch for ch in name if ch.isprintable()).strip() or "upload"
+    if len(name) > 200:
+        stem, dot, ext = name.rpartition(".")
+        name = (stem[: 200 - len(ext) - 1] + "." + ext) if dot and len(ext) <= 10 else name[:200]
+    return name
+
+
 def detect_type(filename: str, data: bytes) -> str:
     name = filename.lower()
     if name.endswith(".pdf"):
@@ -53,6 +63,7 @@ def register_upload(owner_id: int | None, filename: str, data: bytes) -> tuple[d
         raise AppError(400, "empty_file", "The file is empty.")
     if len(data) > config.MAX_UPLOAD_BYTES:
         raise AppError(413, "file_too_large", f"Files must be at most {config.MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
+    filename = clean_filename(filename)
     content_type = detect_type(filename, data)
     digest = hashlib.sha256(data).hexdigest()
 
@@ -108,28 +119,30 @@ def _claim() -> dict | None:
         ).fetchone()
 
 
-def _fail(doc_id, message: str) -> None:
+def _fail(doc_id, message: str, attempt: int | None = None) -> None:
+    """Mark failed. With `attempt`, only if that attempt still owns the document (see fencing in process())."""
     with db.admin_pool.connection() as conn:
         conn.execute(
-            "UPDATE documents SET status = 'failed', error = %s, locked_at = NULL, updated_at = now() WHERE id = %s",
-            (message[:300], doc_id),
+            """UPDATE documents SET status = 'failed', error = %s, locked_at = NULL, updated_at = now()
+                WHERE id = %s AND (%s::int IS NULL OR (attempts = %s AND status = 'processing'))""",
+            (message[:300], doc_id, attempt, attempt),
         )
 
 
 def process(doc: dict) -> None:
     if doc["attempts"] > config.WORKER_MAX_ATTEMPTS:
-        _fail(doc["id"], f"Gave up after {config.WORKER_MAX_ATTEMPTS} attempts (worker kept stopping mid-document).")
+        _fail(doc["id"], attempt=doc["attempts"], message=f"Gave up after {config.WORKER_MAX_ATTEMPTS} attempts (worker kept stopping mid-document).")
         return
     if config.WORKER_DEMO_DELAY_SECONDS:
         time.sleep(config.WORKER_DEMO_DELAY_SECONDS)
     try:
         text = extract_text(doc["content_type"], bytes(doc["content"]))
     except Exception as e:  # pypdf raises many exception types for broken files
-        _fail(doc["id"], f"Could not read the file: {type(e).__name__}")
+        _fail(doc["id"], f"Could not read the file: {type(e).__name__}", doc["attempts"])
         return
     chunks = chunk_text(text)
     if not chunks:
-        _fail(doc["id"], "No extractable text (is this a scanned PDF?)")
+        _fail(doc["id"], "No extractable text (is this a scanned PDF?)", doc["attempts"])
         return
 
     title = title_from_filename(doc["filename"])
@@ -137,12 +150,20 @@ def process(doc: dict) -> None:
         # Embedded before the transaction: slow CPU work shouldn't hold database locks.
         vectors = embeddings.embed_passages([f"{title}\n{c}" for c in chunks])
     except Exception as e:
-        _fail(doc["id"], f"Embedding failed: {type(e).__name__}")
+        _fail(doc["id"], f"Embedding failed: {type(e).__name__}", doc["attempts"])
         return
     vectors = vectors or [None] * len(chunks)   # embeddings disabled -> keyword search only
 
     with db.admin_pool.connection() as conn:
         with conn.transaction():
+            # Fencing: lock the row and check we still own this attempt. If our lease expired and another
+            # worker reclaimed the document, its attempt number is higher and we must not write anything.
+            current = conn.execute(
+                "SELECT attempts, status FROM documents WHERE id = %s FOR UPDATE", (doc["id"],)
+            ).fetchone()
+            if current is None or current["attempts"] != doc["attempts"] or current["status"] != "processing":
+                log.warning("document %s was reclaimed by another worker; discarding this attempt", doc["id"])
+                return
             conn.execute("DELETE FROM chunks WHERE document_id = %s", (doc["id"],))
             with conn.cursor() as cur:
                 cur.executemany(
@@ -198,7 +219,7 @@ def worker_loop() -> None:
                 process(doc)
             except Exception:
                 log.exception("unexpected error processing document %s", doc["id"])
-                _fail(doc["id"], "Internal error while processing the document.")
+                _fail(doc["id"], "Internal error while processing the document.", doc["attempts"])
         except Exception:
             log.exception("worker loop error; retrying")
             time.sleep(config.WORKER_POLL_SECONDS)

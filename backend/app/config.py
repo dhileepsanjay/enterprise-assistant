@@ -34,7 +34,7 @@ SQL_MAX_ROWS = _int("SQL_MAX_ROWS", 200)
 ROWS_SENT_TO_MODEL = _int("ROWS_SENT_TO_MODEL", 50)
 
 # Retrieval
-RETRIEVAL_TOP_K = _int("RETRIEVAL_TOP_K", 5)
+RETRIEVAL_TOP_K = _int("RETRIEVAL_TOP_K", 6)
 
 # Vector search (pgvector). Embeddings are computed by a small LOCAL model (fastembed, ONNX, CPU),
 # so neither the API nor the background worker needs the user's model key for embeddings.

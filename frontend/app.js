@@ -150,7 +150,6 @@
   async function send(question) {
     question = question.trim();
     if (!question || busy) return;
-    if (question.length < 3) return;
     busy = true; $("send").disabled = true;
     addUser(question);
     input.value = ""; autosize();
@@ -170,7 +169,7 @@
   function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 180) + "px"; }
   input.addEventListener("input", autosize);
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input.value); }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(input.value); }
   });
   $("composer").addEventListener("submit", (e) => { e.preventDefault(); send(input.value); });
 

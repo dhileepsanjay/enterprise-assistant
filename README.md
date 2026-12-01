@@ -45,7 +45,7 @@ Stop with `Ctrl+C`. Run `docker compose down -v` to delete the data and start fr
 **Automated tests** (no model key needed). With the app running, in a second terminal:
 
 ```bash
-docker compose exec api python -m pytest -q        # 79 tests, about 15 s
+docker compose exec api python -m pytest -q        # 91 tests, about 15 s
 ```
 
 | Port | Used by |
@@ -211,16 +211,20 @@ PostgreSQL 16 + pgvector:  customers, products, orders, order_items (seed) | use
 2. **Fetch:**
    - `sql`: `validate()`, then run as `assistant_ro`. If validation or execution fails, the model gets **one**
      repair attempt with the error message. If that also fails, the SQL part is reported in `missing` and in `rejected_sql`.
-   - `documents`: hybrid search with `doc_query`.
+   - `documents`: hybrid search with two phrasings: the planner's `doc_query` keywords and the user's own question.
+     The question's filler words ("mean", "tell", "list"…) are dropped before keyword matching.
+     Using both matters because either alone can miss a policy: "manufacturing defect" never says "warranty".
      - Keyword search: Postgres `tsvector` with a GIN index.
      - Vector search: pgvector cosine distance with an HNSW index, keeping only hits with similarity ≥ 0.65.
-     - Both are restricted to `ready` documents that are shared or owned by this user, and merged with
-       reciprocal rank fusion into the top 5 chunks.
+     - Both are restricted to `ready` documents that are shared or owned by this user, and all rankings are
+       merged with reciprocal rank fusion into the top 6 chunks.
    - `hybrid`: both of the above.
 3. **Answer** (model call 2). The model gets only the question, the SQL that ran, up to 50 rows, and the numbered
    excerpts `[D1]..`. It returns `{answer, cited, missing}`. It must write "(database)" after database facts
    and `[Dn]` after document facts.
-   - `sources` are the excerpts it cited. If it cited none, they are all the excerpts it was shown.
+   - `sources` are exactly the excerpts the answer used: its `cited` list plus any `[Dn]` written in the text.
+     If it cited nothing (for example "the documents don't say"), `sources` is empty. A documents answer
+     without a citation also gets a note in `missing`.
    - If a documents-only question retrieves nothing, the API says so **without calling the model**, so the
      answer can't come from general knowledge.
 
@@ -444,22 +448,28 @@ validator and the read-only role:
 ## Tests
 
 ```bash
-docker compose exec api python -m pytest -q     # or: make test. 79 tests, about 15 s, no model key needed
+docker compose exec api python -m pytest -q     # or: make test. 91 tests, about 15 s, no model key needed
 ```
 
-- **Unit tests** ([backend/tests/unit](backend/tests/unit)), 47 tests:
+- **Unit tests** ([backend/tests/unit](backend/tests/unit)), 53 tests:
   - the SQL validator: writes, multiple statements, hidden comments, blocked tables, schemas and functions, `SELECT INTO`, `FOR UPDATE`, dollar quoting, a CTE wrapping a `DELETE`, and so on
   - the chunker and the sanitising of search queries
-  - the model client: OpenAI vs OpenRouter routing, the output-token cap, mapping of every provider error status, and rejection of non-JSON output
-- **Integration tests** ([backend/tests/integration](backend/tests/integration)), 32 tests, run against the real app and
+  - the model client: OpenAI vs OpenRouter routing, the output-token cap, mapping of every provider error status,
+    errors returned with HTTP 200, JSON wrapped in ``` fences, and rejection of non-JSON output
+  - helpers: SQL code-fence stripping, duplicate column names, upload filename sanitising
+- **Integration tests** ([backend/tests/integration](backend/tests/integration)), 38 tests, run against the real app and
   database with only the model call faked:
   - **Auth:** user key missing or invalid; model key missing or invalid; model rate limit, 5xx and timeout mapping. The key never leaks into responses or logs.
   - **Routes:** `sql`, `documents` and `hybrid` all return the right shape and values (for example Q1 = 4, Q6 = 242).
   - **Rejected SQL** never runs and the row count is unchanged. Failed SQL gets repaired.
-  - **Retrieval:** nothing found means no model call. Injected text is labelled. The source fallback works.
+  - **Retrieval:** nothing found means no model call. Injected text is labelled. Sources follow the citations
+    (`[D1, D2]` in the text counts; an uncited "not in the documents" answer has no sources).
   - **Database safety:** row limit, statement timeout, and the read-only role refusing writes even in a `READ WRITE` transaction.
   - **Uploads:** the upload lifecycle, duplicate detection, cross-user isolation in both the API and search (keyword and vector), PDF extraction, bad-file rejection, a PDF with no text, crash recovery, and giving up after the maximum number of attempts.
   - **Vector search** finds paraphrases, and an irrelevant question retrieves nothing.
+  - **Regressions from the bug sweep:** duplicate column names are kept, SQL in code fences runs,
+    short questions get a readable error, upload filenames are sanitised, and a stale worker whose lease
+    expired cannot overwrite the attempt that replaced it.
 
 ## Deploying
 
