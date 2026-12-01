@@ -3,7 +3,7 @@
 1. PLAN   (model call 1): question + schema + list of document titles -> {route, sql, doc_query}.
           The model sees no rows and no document text at this point.
 2. FETCH  sql route:  validate -> run as read-only role. On rejection/error, one repair attempt.
-          documents:  full-text search over chunks the user may see.
+          documents:  hybrid search (keyword + vector) over chunks the user may see.
 3. ANSWER (model call 2): question + the rows + the excerpts actually retrieved -> {answer, cited, missing}.
           If nothing was retrieved for a documents-only question, we answer "not found" without the model.
 """
@@ -204,7 +204,13 @@ def answer_question(user: User, question: str, model_key: str) -> dict:
     cited_idx = sorted({int(c.strip("[]D ")) for c in cited if c.strip("[]D ").isdigit()})
     chosen = [excerpts[i - 1] for i in cited_idx if 1 <= i <= len(excerpts)] or excerpts
     sources = [
-        {"id": f"D{excerpts.index(ex) + 1}", "document": ex["document"], "chunk_index": ex["chunk_index"], "excerpt": ex["content"]}
+        {
+            "id": f"D{excerpts.index(ex) + 1}",
+            "document": ex["document"],
+            "chunk_index": ex["chunk_index"],
+            "excerpt": ex["content"],
+            "matched_by": ex.get("matched_by", []),
+        }
         for ex in chosen
     ]
 

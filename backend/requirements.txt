@@ -6,3 +6,4 @@ sqlglot==30.36.0
 pypdf==7.2.0
 python-multipart==0.0.34
 pytest==9.2.0
+fastembed==0.9.1

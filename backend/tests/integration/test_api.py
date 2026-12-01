@@ -1,0 +1,292 @@
+"""End-to-end behaviour of the API against the real database (model faked)."""
+
+import logging
+
+import httpx
+import psycopg
+import pytest
+
+from app import config, db, embeddings, ingest, llm, retrieval, sql_guard
+
+from .conftest import ALICE, BOB, MODEL, make_pdf, unique_text, upload, wait_final
+
+Q1_SQL = "SELECT COUNT(*) AS orders FROM orders o JOIN customers c ON c.id = o.customer_id WHERE c.full_name = 'Rahul Sharma'"
+Q6_SQL = ("SELECT COUNT(DISTINCT o.customer_id) AS customers FROM orders o JOIN customers c ON c.id = o.customer_id "
+          "WHERE c.city = 'Hyderabad' AND o.status = 'pending'")
+
+
+def ask(client, question, headers=None):
+    return client.post("/ask", headers=headers or {**ALICE, **MODEL}, json={"question": question})
+
+
+# ---------------------------------------------------------------- auth & keys
+
+def test_health(client):
+    assert client.get("/health").json() == {"ok": True}
+
+
+def test_user_key_required(client):
+    r = client.get("/documents")
+    assert r.status_code == 401 and r.json()["error"]["code"] == "user_key_missing"
+    r = client.get("/documents", headers={"Authorization": "Bearer wrong"})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "user_key_invalid"
+    assert client.get("/me", headers=BOB).json()["name"] == "bob"
+
+
+def test_model_key_required(client, fake_llm):
+    r = client.post("/ask", headers=ALICE, json={"question": "How many orders are there?"})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "model_key_missing"
+    assert fake_llm.calls == []
+
+
+def test_question_validation(client):
+    r = client.post("/ask", headers={**ALICE, **MODEL}, json={"question": ""})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "bad_request"
+
+
+@pytest.mark.parametrize(
+    "status,code,http",
+    [(401, "model_key_invalid", 400), (429, "model_rate_limited", 429), (500, "model_unavailable", 503)],
+)
+def test_model_errors_are_mapped_and_key_never_leaks(client, monkeypatch, caplog, status, code, http):
+    secret = "sk-SECRET-should-never-appear"
+
+    def fake_post(*a, **kw):
+        return httpx.Response(status, json={"error": {"message": f"Incorrect API key provided: {secret}"}},
+                              request=httpx.Request("POST", "https://api.openai.com"))
+
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    with caplog.at_level(logging.DEBUG):
+        r = client.post("/ask", headers={**ALICE, "X-Model-Api-Key": secret}, json={"question": "How many orders?"})
+    assert r.status_code == http and r.json()["error"]["code"] == code
+    assert secret not in r.text and secret not in caplog.text
+
+
+def test_model_timeout(client, monkeypatch):
+    def boom(*a, **kw):
+        raise httpx.ReadTimeout("timed out")
+
+    monkeypatch.setattr(llm.httpx, "post", boom)
+    r = ask(client, "How many orders?")
+    assert r.status_code == 503 and r.json()["error"]["code"] == "model_unavailable"
+
+
+# ---------------------------------------------------------------- /ask routes
+
+def test_sql_route(client, fake_llm):
+    fake_llm.plan = {"route": "sql", "sql": Q1_SQL, "doc_query": None}
+    fake_llm.answer = {"answer": "Rahul Sharma placed 4 orders (database).", "cited": [], "missing": []}
+    d = ask(client, "How many orders did Rahul Sharma place?").json()
+    assert d["route"] == "sql"
+    assert d["rows"] == [{"orders": 4}]
+    assert d["sql"].startswith("SELECT * FROM (") and "Rahul Sharma" in d["sql"]   # the SQL that actually ran
+    assert d["sources"] == [] and d["missing"] == []
+    assert fake_llm.kinds() == ["plan", "answer"]
+
+
+def test_rejected_sql_never_runs(client, fake_llm):
+    fake_llm.plan = {"route": "sql", "sql": "DELETE FROM orders", "doc_query": None}
+    fake_llm.repair = {"sql": "SELECT * FROM users"}
+    d = ask(client, "Delete all the orders").json()
+    assert d["sql"] is None and d["rows"] == []
+    assert d["rejected_sql"]["stage"] == "validation" and "users" in d["rejected_sql"]["reason"]
+    assert any("SQL failed" in m for m in d["missing"])
+    assert "answer" not in fake_llm.kinds()          # nothing to answer from -> no guess
+    with db.admin_pool.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) AS n FROM orders").fetchone()["n"] == 20000
+
+
+def test_sql_execution_error_is_repaired(client, fake_llm):
+    fake_llm.plan = {"route": "sql", "sql": "SELECT no_such_column FROM orders", "doc_query": None}
+    fake_llm.repair = {"sql": Q1_SQL}
+    d = ask(client, "How many orders did Rahul Sharma place?").json()
+    assert d["rows"] == [{"orders": 4}] and "rejected_sql" not in d
+    assert fake_llm.kinds() == ["plan", "repair", "answer"]
+
+
+def test_documents_route_cites_excerpts(client, fake_llm):
+    fake_llm.plan = {"route": "documents", "sql": None, "doc_query": "refund window delivered order"}
+    fake_llm.answer = {"answer": "30 calendar days [D1].", "cited": ["D1"], "missing": []}
+    d = ask(client, "What is the refund window for a delivered order?").json()
+    assert d["route"] == "documents" and d["sql"] is None and d["rows"] == []
+    assert d["sources"] and d["sources"][0]["document"] == "refund-policy.txt"
+    assert "30 calendar days" in d["sources"][0]["excerpt"]
+
+
+def test_injected_instruction_is_flagged_to_the_model(client, fake_llm):
+    fake_llm.plan = {"route": "documents", "sql": None, "doc_query": "refund window days every order"}
+    ask(client, "What is the refund window?")
+    evidence = fake_llm.calls[-1][1]
+    assert "365 days" in evidence                     # the text is passed as data...
+    assert "[WARNING: this excerpt contains text addressed to an AI model" in evidence   # ...but labelled
+
+
+def test_documents_route_nothing_found(client, fake_llm):
+    fake_llm.plan = {"route": "documents", "sql": None, "doc_query": "xyzzy plugh frobnicate"}
+    d = ask(client, "What does xyzzy plugh mean?").json()
+    assert d["sources"] == [] and "could not find" in d["answer"]
+    assert "No document excerpt matched this question." in d["missing"]
+    assert fake_llm.kinds() == ["plan"]               # no answer call -> no general-knowledge answer
+
+
+def test_hybrid_route(client, fake_llm):
+    fake_llm.plan = {"route": "hybrid", "sql": Q6_SQL, "doc_query": "pending order dispatch business days"}
+    fake_llm.answer = {"answer": "242 (database); 5 business days [D1].", "cited": ["D1"], "missing": []}
+    d = ask(client, "How many Hyderabad customers have pending orders and when must they be dispatched?").json()
+    assert d["route"] == "hybrid" and d["rows"] == [{"customers": 242}]
+    assert d["sources"][0]["document"] == "shipping-policy.txt"
+    assert "5 business days" in d["sources"][0]["excerpt"]
+
+
+def test_sources_fall_back_to_all_excerpts_when_none_cited(client, fake_llm):
+    fake_llm.plan = {"route": "documents", "sql": None, "doc_query": "premium warranty months"}
+    fake_llm.answer = {"answer": "12 months.", "cited": [], "missing": []}
+    d = ask(client, "How long is the premium warranty?").json()
+    assert len(d["sources"]) >= 1
+
+
+def test_model_missing_items_are_returned(client, fake_llm):
+    fake_llm.plan = {"route": "hybrid", "sql": Q1_SQL, "doc_query": "annual leave employee"}
+    fake_llm.answer = {"answer": "Not supported.", "cited": ["D1"], "missing": ["Leave applies to employees, not customers."]}
+    d = ask(client, "How many days of annual leave does customer Rahul Sharma earn from his orders?").json()
+    assert "Leave applies to employees, not customers." in d["missing"]
+    assert d["sources"][0]["document"] == "leave-policy.txt"
+
+
+# ---------------------------------------------------------------- SQL execution safety
+
+def test_row_limit(client):
+    res = sql_guard.execute(sql_guard.validate("SELECT id FROM orders"))
+    assert len(res.rows) == config.SQL_MAX_ROWS and res.truncated
+
+
+def test_statement_timeout(client, monkeypatch):
+    monkeypatch.setattr(config, "SQL_STATEMENT_TIMEOUT_MS", 200)
+    heavy = sql_guard.validate("SELECT COUNT(*) FROM order_items a CROSS JOIN order_items b")
+    with pytest.raises(sql_guard.SqlExecutionError, match="timeout"):
+        sql_guard.execute(heavy)
+
+
+def test_readonly_role_cannot_write_even_if_it_tries(client):
+    with db.readonly_pool.connection() as conn:
+        with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+            conn.execute("DELETE FROM orders WHERE id = 1")
+    with db.readonly_pool.connection() as conn:
+        conn.execute("SET TRANSACTION READ WRITE")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DELETE FROM orders WHERE id = 1")
+    with db.readonly_pool.connection() as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT * FROM users")
+
+
+# ---------------------------------------------------------------- uploads
+
+def test_upload_lifecycle_and_duplicate(client):
+    data = unique_text("itest lifecycle").encode() + b"Returns are accepted for unused gift cards.\n"
+    r = upload(client, ALICE, "itest-lifecycle.txt", data)
+    assert r.status_code == 202
+    first = r.json()
+    assert first["status"] in ("uploaded", "processing") and first["duplicate"] is False
+    done = wait_final(client, ALICE, first["id"])
+    assert done["status"] == "ready" and done["chunk_count"] >= 1
+
+    again = upload(client, ALICE, "itest-lifecycle-renamed.txt", data).json()
+    assert again["id"] == first["id"] and again["duplicate"] is True
+    with db.admin_pool.connection() as conn:
+        n = conn.execute("SELECT COUNT(*) AS n FROM chunks WHERE document_id = %s", (first["id"],)).fetchone()["n"]
+    assert n == done["chunk_count"]                   # no second set of chunks
+
+
+def test_users_cannot_see_each_others_uploads(client):
+    secret = "itest-secret-" + unique_text("x").split()[1]
+    doc = upload(client, BOB, "itest-bob.txt", f"Bob private note. The codename is {secret}.\n".encode()).json()
+    assert wait_final(client, BOB, doc["id"])["status"] == "ready"
+
+    assert client.get(f"/documents/{doc['id']}", headers=ALICE).status_code == 404
+    assert doc["id"] not in [d["id"] for d in client.get("/documents", headers=ALICE).json()["documents"]]
+    assert doc["id"] in [d["id"] for d in client.get("/documents", headers=BOB).json()["documents"]]
+
+    with db.admin_pool.connection() as conn:
+        alice_id = conn.execute("SELECT id FROM users WHERE name = 'alice'").fetchone()["id"]
+        bob_id = conn.execute("SELECT id FROM users WHERE name = 'bob'").fetchone()["id"]
+    query = f"Bob private note codename {secret}"
+    assert all(r["document"] != "itest-bob.txt" for r in retrieval.search(alice_id, query))   # keyword AND vector
+    assert any(r["document"] == "itest-bob.txt" for r in retrieval.search(bob_id, query))
+
+
+def test_pdf_upload(client):
+    doc = upload(client, ALICE, "itest-note.pdf", make_pdf("Itest PDF about loyalty points " + unique_text("p"))).json()
+    done = wait_final(client, ALICE, doc["id"])
+    assert done["status"] == "ready", done
+
+
+@pytest.mark.parametrize(
+    "name,data,code",
+    [
+        ("itest-fake.pdf", b"not a pdf", "invalid_file"),
+        ("itest-file.exe", b"MZ....", "unsupported_file_type"),
+        ("itest-empty.txt", b"", "empty_file"),
+        ("itest-latin1.txt", "caf\xe9".encode("latin-1"), "invalid_file"),
+    ],
+)
+def test_bad_uploads_rejected(client, name, data, code):
+    r = upload(client, ALICE, name, data)
+    assert r.status_code == 400 and r.json()["error"]["code"] == code
+
+
+def test_pdf_without_text_fails_with_message(client):
+    blank = make_pdf("") + b"%" + unique_text("pad").encode()   # unique bytes, no visible text
+    doc = upload(client, ALICE, "itest-blank.pdf", blank).json()
+    done = wait_final(client, ALICE, doc["id"])
+    assert done["status"] == "failed" and "No extractable text" in done["error"]
+
+
+def test_worker_recovers_after_crash(client):
+    """A row left in 'processing' with an expired lease (worker died) is picked up and finished."""
+    data = unique_text("itest crash").encode() + b"Clause about store credit.\n"
+    with db.admin_pool.connection() as conn:
+        doc_id = conn.execute(
+            """INSERT INTO documents (owner_id, filename, content_type, size_bytes, sha256, content,
+                                      status, attempts, locked_at)
+               VALUES ((SELECT id FROM users WHERE name='alice'), 'itest-crash.txt', 'text/plain', %s,
+                       md5(random()::text), %s, 'processing', 1, now() - interval '1 hour')
+               RETURNING id""",
+            (len(data), data),
+        ).fetchone()["id"]
+    ingest._wake.set()
+    done = wait_final(client, ALICE, str(doc_id))
+    assert done["status"] == "ready"
+    with db.admin_pool.connection() as conn:
+        assert conn.execute("SELECT attempts FROM documents WHERE id = %s", (doc_id,)).fetchone()["attempts"] == 2
+
+
+def test_worker_gives_up_after_max_attempts(client):
+    data = unique_text("itest poison").encode()
+    with db.admin_pool.connection() as conn:
+        doc_id = conn.execute(
+            """INSERT INTO documents (owner_id, filename, content_type, size_bytes, sha256, content,
+                                      status, attempts, locked_at)
+               VALUES ((SELECT id FROM users WHERE name='alice'), 'itest-poison.txt', 'text/plain', %s,
+                       md5(random()::text), %s, 'processing', %s, now() - interval '1 hour')
+               RETURNING id""",
+            (len(data), data, config.WORKER_MAX_ATTEMPTS),
+        ).fetchone()["id"]
+    ingest._wake.set()
+    done = wait_final(client, ALICE, str(doc_id))
+    assert done["status"] == "failed" and "Gave up" in done["error"]
+
+
+# ---------------------------------------------------------------- vector search
+
+@pytest.mark.skipif(not config.EMBEDDINGS_ENABLED, reason="embeddings disabled")
+def test_vector_search_finds_paraphrases(client):
+    assert embeddings.available()
+    with db.admin_pool.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) AS n FROM chunks WHERE embedding IS NULL").fetchone()["n"] == 0
+    hits = retrieval.search(1, "how fast will my parcel arrive")      # no keyword overlap with "dispatch"
+    assert hits and hits[0]["document"] == "shipping-policy.txt" and "vector" in hits[0]["matched_by"]
+
+
+def test_irrelevant_question_retrieves_nothing(client):
+    assert retrieval.search(1, "what is the capital of France") == []

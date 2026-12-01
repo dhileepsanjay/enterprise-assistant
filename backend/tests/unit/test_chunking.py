@@ -3,7 +3,7 @@ from pathlib import Path
 from app.chunking import MAX_CHARS, chunk_text, title_from_filename
 from app.retrieval import to_tsquery_text
 
-DOCS = Path(__file__).resolve().parents[2] / "documents"
+DOCS = Path(__file__).resolve().parents[3] / "documents"
 
 
 def test_policy_documents_chunk_within_limit():

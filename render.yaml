@@ -19,5 +19,7 @@ services:
         sync: false            # e.g. alice:<random>,bob:<random>
       - key: CORS_ORIGINS
         value: ""              # same origin; set to the frontend URL if hosted separately
+      - key: EMBEDDINGS_ENABLED
+        value: "true"          # local embedding model uses ~200 MB RAM; set "false" if the instance runs out
       - key: WORKER_DEMO_DELAY_SECONDS
         value: "2"

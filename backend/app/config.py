@@ -30,6 +30,16 @@ ROWS_SENT_TO_MODEL = _int("ROWS_SENT_TO_MODEL", 50)
 # Retrieval
 RETRIEVAL_TOP_K = _int("RETRIEVAL_TOP_K", 5)
 
+# Vector search (pgvector). Embeddings are computed by a small LOCAL model (fastembed, ONNX, CPU),
+# so neither the API nor the background worker needs the user's model key for embeddings.
+EMBEDDINGS_ENABLED = os.getenv("EMBEDDINGS_ENABLED", "true").lower() in ("1", "true", "yes")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")   # 384 dimensions
+EMBEDDING_DIM = 384
+EMBEDDING_CACHE_DIR = os.getenv("EMBEDDING_CACHE_DIR") or None
+# Minimum cosine similarity for a vector match to count as relevant. Calibrated on this corpus:
+# relevant paraphrases scored 0.65-0.83, unrelated questions 0.41-0.63 (see README, section 5).
+VECTOR_MIN_SIMILARITY = float(os.getenv("VECTOR_MIN_SIMILARITY", "0.65"))
+
 # Uploads / worker
 MAX_UPLOAD_BYTES = _int("MAX_UPLOAD_BYTES", 10 * 1024 * 1024)
 WORKER_POLL_SECONDS = _int("WORKER_POLL_SECONDS", 2)

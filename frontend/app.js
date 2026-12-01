@@ -131,7 +131,8 @@
     if (d.sources && d.sources.length) {
       parts.push(section(`Document excerpts (${d.sources.length})`,
         d.sources.map((s) => el("div", { class: "source" },
-          el("div", { class: "doc", text: `[${s.id}] ${s.document} · chunk ${s.chunk_index}` }),
+          el("div", { class: "doc", text: `[${s.id}] ${s.document} · chunk ${s.chunk_index}` +
+            (s.matched_by && s.matched_by.length ? ` · found by ${s.matched_by.join(" + ")}` : "") }),
           el("div", { class: "text", text: s.excerpt }))),
         { open: d.sources.length <= 2 }));
     }

@@ -8,7 +8,8 @@ Worker path:  claim one row with FOR UPDATE SKIP LOCKED (status 'processing', le
 Because chunks + 'ready' commit together, a crash mid-document leaves no partial chunks. The row stays
 'processing' with an expired lease and is picked up again (up to WORKER_MAX_ATTEMPTS).
 
-No model key is needed here: chunks are indexed with Postgres full-text search, not embeddings.
+No model key is needed here: chunks are indexed with Postgres full-text search (tsvector) AND with
+vector embeddings from a local model (see embeddings.py). Neither uses the user's model key.
 """
 
 import hashlib
@@ -19,7 +20,7 @@ import time
 
 from pypdf import PdfReader
 
-from . import config, db
+from . import config, db, embeddings
 from .chunking import chunk_text, title_from_filename
 from .errors import AppError
 
@@ -132,13 +133,22 @@ def process(doc: dict) -> None:
         return
 
     title = title_from_filename(doc["filename"])
+    try:
+        # Embedded before the transaction: slow CPU work shouldn't hold database locks.
+        vectors = embeddings.embed_passages([f"{title}\n{c}" for c in chunks])
+    except Exception as e:
+        _fail(doc["id"], f"Embedding failed: {type(e).__name__}")
+        return
+    vectors = vectors or [None] * len(chunks)   # embeddings disabled -> keyword search only
+
     with db.admin_pool.connection() as conn:
         with conn.transaction():
             conn.execute("DELETE FROM chunks WHERE document_id = %s", (doc["id"],))
             with conn.cursor() as cur:
                 cur.executemany(
-                    "INSERT INTO chunks (document_id, owner_id, chunk_index, title, content) VALUES (%s, %s, %s, %s, %s)",
-                    [(doc["id"], doc["owner_id"], i, title, c) for i, c in enumerate(chunks)],
+                    "INSERT INTO chunks (document_id, owner_id, chunk_index, title, content, embedding)"
+                    " VALUES (%s, %s, %s, %s, %s, %s::vector)",
+                    [(doc["id"], doc["owner_id"], i, title, c, v) for i, (c, v) in enumerate(zip(chunks, vectors))],
                 )
             conn.execute(
                 """UPDATE documents SET status = 'ready', error = NULL, chunk_count = %s,
@@ -148,8 +158,35 @@ def process(doc: dict) -> None:
     log.info("document %s ready (%d chunks)", doc["id"], len(chunks))
 
 
+def backfill_embeddings(batch: int = 64) -> int:
+    """Embed chunks stored without a vector (created before vectors were enabled, or while the model was down)."""
+    if not embeddings.available():
+        return 0
+    done = 0
+    while True:
+        with db.admin_pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT id, title, content FROM chunks WHERE embedding IS NULL ORDER BY id LIMIT %s", (batch,)
+            ).fetchall()
+            if not rows:
+                return done
+            vectors = embeddings.embed_passages([f"{r['title']}\n{r['content']}" for r in rows])
+            with conn.cursor() as cur:
+                cur.executemany(
+                    "UPDATE chunks SET embedding = %s::vector WHERE id = %s",
+                    [(v, r["id"]) for v, r in zip(vectors, rows)],
+                )
+        done += len(rows)
+
+
 def worker_loop() -> None:
     log.info("ingest worker started")
+    try:
+        n = backfill_embeddings()
+        if n:
+            log.info("backfilled embeddings for %d chunks", n)
+    except Exception:
+        log.exception("embedding backfill failed; continuing with keyword search for those chunks")
     while not _stop.is_set():
         try:
             doc = _claim()
