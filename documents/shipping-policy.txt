@@ -1,0 +1,11 @@
+Shipping Policy
+Northwind Commerce
+Effective 1 April 2026
+
+1. A pending order is dispatched within 5 business days of the order date.
+2. After dispatch, these metro cities are delivered in 2 business days: Hyderabad, Bangalore, Mumbai, Delhi, Chennai, and Pune.
+3. Every city that is not in that metro list is delivered in 5 business days after dispatch. Jaipur and Kochi are not metro cities.
+4. The shipping fee is ₹99 when the merchandise value of the order is ₹15,000 or less.
+5. Shipping is free when the merchandise value of the order is above ₹15,000.
+6. Merchandise value means the sum of quantity times unit price for the items on that order. The database does not store a shipping-fee column.
+7. Cancelled orders are not shipped.

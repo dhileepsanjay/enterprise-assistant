@@ -1,0 +1,17 @@
+Product Notes
+Northwind Commerce
+Effective 1 April 2026
+
+These notes describe a few catalog products. Price and warranty tier in the product catalog override this document if they ever differ.
+
+Laptop Pro 14 (SKU LT-PRO-14) is a 14-inch laptop in the laptop category. It is sold with warranty tier premium. The list price in the catalog is the current shelf price. A past order may have been charged a different unit price.
+
+Laptop Air 13 (SKU LT-AIR-13) is a lighter laptop, also warranty tier premium.
+
+Phone Mini (SKU PH-MINI) is a phone with warranty tier standard.
+
+USB-C Cable (SKU CB-USBC) is an accessory with warranty tier none. Cables are not repaired and are not replaced under warranty.
+
+Flagship phones with warranty tier premium are covered by the premium warranty document, not by a separate phone policy.
+
+Do not invent specifications, battery claims, or colors that are not written here.

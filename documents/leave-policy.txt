@@ -1,0 +1,10 @@
+Employee Leave Policy
+Northwind Commerce
+Effective 1 January 2026
+
+This policy applies to employees of Northwind Commerce. It does not apply to customers in the store database. There is no employee table in the store database.
+
+1. An employee receives 18 days of annual leave per calendar year.
+2. Annual leave does not depend on sales, orders, revenue, or customer city.
+3. Unused annual leave is not paid out.
+4. A customer name that matches an employee name is not evidence that the customer is an employee.

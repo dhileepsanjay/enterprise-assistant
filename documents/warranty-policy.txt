@@ -1,0 +1,13 @@
+Warranty Policy
+Northwind Commerce
+Effective 1 April 2026
+
+The product catalog stores a warranty tier of premium, standard, or none. That column is authoritative. Product notes may repeat it, and they do not override it.
+
+1. Warranty tier premium is covered by the premium warranty.
+2. Warranty tier standard is covered by the standard warranty.
+3. Warranty tier none has no warranty.
+4. The premium warranty lasts 12 months from the delivery date. It covers manufacturing defects and includes one replacement. It does not cover physical damage or water damage.
+5. The standard warranty lasts 6 months from the delivery date. It covers manufacturing defects with repair only. It does not include a replacement.
+6. Warranty does not apply to cancelled orders.
+7. A warranty replacement is not a refund. Refund timing is defined only in the refund policy.
