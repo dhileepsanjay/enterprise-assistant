@@ -68,13 +68,25 @@ def ensure_readonly_role() -> None:
         exists = conn.execute(
             "SELECT 1 FROM pg_roles WHERE rolname = %s", (config.READONLY_DB_USER,)
         ).fetchone()
+        # CREATE ROLE defaults are already NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION.
+        # We don't spell those out: on hosted Postgres (Neon, Supabase) the app user is not a superuser,
+        # and PG16 refuses to set SUPERUSER/REPLICATION attributes (even to "NO") without superuser.
         if not exists:
-            conn.execute(sql.SQL("CREATE ROLE {} LOGIN").format(role))
-        conn.execute(
-            sql.SQL(
-                "ALTER ROLE {} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD {}"
-            ).format(role, sql.Literal(config.READONLY_DB_PASSWORD))
-        )
+            conn.execute(
+                sql.SQL("CREATE ROLE {} WITH LOGIN NOCREATEDB NOCREATEROLE PASSWORD {}").format(
+                    role, sql.Literal(config.READONLY_DB_PASSWORD)
+                )
+            )
+        else:
+            conn.execute(
+                sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD {}").format(role, sql.Literal(config.READONLY_DB_PASSWORD))
+            )
+        attrs = conn.execute(
+            "SELECT rolsuper, rolcreaterole, rolcreatedb FROM pg_roles WHERE rolname = %s",
+            (config.READONLY_DB_USER,),
+        ).fetchone()
+        if any(attrs.values()):
+            raise RuntimeError(f"role {config.READONLY_DB_USER} has elevated privileges; refusing to use it")
         # Defence in depth: even a direct login with this role is read-only and time-limited.
         conn.execute(sql.SQL("ALTER ROLE {} SET default_transaction_read_only = on").format(role))
         conn.execute(

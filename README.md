@@ -349,18 +349,48 @@ validator and read-only role:
 
 ## Deploying
 
-1. **Database (Neon):** create a project and copy its connection string.
-   - Load the seed: `psql "$NEON_URL" -f seed/01_schema.sql && psql "$NEON_URL" -f seed/02_data.sql`.
-   - Migrations, the read-only role and the test users are created automatically when the API starts.
-2. **API and frontend (Render):** create a new Blueprint from this repo ([render.yaml](render.yaml)).
-   - Set `DATABASE_URL` to the Neon string with `?sslmode=require`.
-   - Set `TEST_USERS`, for example `alice:alice-test-key-123,bob:bob-test-key-456`.
-   - Render serves HTTPS on `https://<name>.onrender.com`, and the UI is at `/`.
-3. **Optional separate frontend** (Netlify or Vercel): deploy `frontend/`.
-   - Set `window.API_BASE` in `frontend/config.js` to the API URL.
-   - Set `CORS_ORIGINS` on the API to the frontend's exact origin.
+Free tiers are enough: **Neon** for Postgres and **Render** for the API with its built-in frontend. Total time is about 20 minutes.
 
-No model key is configured on the server. Reviewers paste their own in the UI.
+**1. Database (Neon)**
+
+1. Create a project at neon.tech, choosing a region near you (for example Singapore).
+2. Copy the **direct** connection string, not the `-pooler` one. It looks like
+   `postgresql://USER:PASSWORD@ep-xxx.REGION.aws.neon.tech/neondb?sslmode=require`.
+   The pooler runs PgBouncer in transaction mode, which breaks the prepared statements and session settings the app relies on.
+3. Load the store data. psql runs inside Docker, so nothing needs to be installed:
+
+   ```bash
+   ./scripts/seed_remote.sh "postgresql://USER:PASSWORD@ep-xxx.REGION.aws.neon.tech/neondb?sslmode=require"
+   # prints: customers=2000 orders=20000
+   ```
+
+   The app creates its own tables, the read-only role and the test users when it first starts. That works on Neon
+   and Supabase, where the app user is not a superuser. This was tested locally with a non-superuser database owner.
+
+**2. API and frontend (Render)**
+
+1. Push this repository to GitHub. A private repository is fine.
+2. In Render, choose **New → Blueprint** and select the repository. Render reads [render.yaml](render.yaml).
+3. Fill in the environment variables it asks for:
+   - `DATABASE_URL`: the Neon direct connection string from step 1.
+   - `TEST_USERS`: `alice:alice-test-key-123,bob:bob-test-key-456` (the keys listed at the top of this README).
+   - `READONLY_DB_PASSWORD` is generated automatically.
+4. Wait for the deploy, then open `https://<name>.onrender.com/health`, which should return `{"ok":true}`.
+   The UI is at `https://<name>.onrender.com/`.
+5. Put that URL in [section 1](#1-deployment-keys-and-provider).
+
+No model key is configured on the server. Reviewers paste their own key into the UI.
+
+**Notes:**
+
+- Render's free tier **sleeps after 15 minutes without traffic**, and the first request then takes about 30–60 seconds.
+  Before you send the link, open it once. Render's $7/month Starter plan doesn't sleep.
+  The background worker restarts with the app, and any unfinished upload is picked up again.
+- HTTPS is provided by Render. CORS stays closed because the frontend is served from the same origin.
+- **Optional separate frontend** (Netlify or Vercel): deploy the `frontend/` folder, set `window.API_BASE` in
+  `frontend/config.js` to the Render URL, and set `CORS_ORIGINS` on Render to the frontend's exact origin.
+- **Alternatives:** Railway or Fly.io also work. Both run `backend/Dockerfile` with the build context set to the repo root,
+  and both set `PORT`. Supabase works instead of Neon; use its direct (port 5432) connection string.
 
 ## Project layout
 
@@ -373,6 +403,6 @@ backend/
 frontend/         index.html, app.js, style.css, config.js
 documents/        shared policies (loaded at startup)
 seed/             store schema and data (loaded by Postgres on first start)
-scripts/          run_samples.py
+scripts/          run_samples.py, seed_remote.sh
 docs/             ASSIGNMENT.md, DATA.md, sample-questions.md, sample-answers.md
 ```
