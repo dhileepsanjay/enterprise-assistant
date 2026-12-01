@@ -6,7 +6,10 @@ documents**, or in both. It answers only from what it actually retrieved, and it
 
 - **Backend:** Python 3.12, FastAPI, psycopg 3
 - **Database:** PostgreSQL 16, the provided image with pgvector. Document search uses Postgres full-text search.
-- **Frontend:** plain HTML, CSS and JS, served by the same FastAPI app
+- **Frontend:** a chat-style UI in plain HTML, CSS and JS, served by the same FastAPI app.
+  - The conversation sits in the centre. Each answer bubble shows the route, the answer with highlighted
+    `(database)` and `[D1]` tags, missing items, and collapsible document excerpts, SQL and result rows.
+  - A sidebar holds the keys and your documents, whose status updates live.
 - **Model:** OpenAI Chat Completions, `gpt-4o-mini` by default (`OPENAI_MODEL`). You paste your own key into the UI.
 
 The original assignment brief is kept in [docs/ASSIGNMENT.md](docs/ASSIGNMENT.md).
@@ -46,7 +49,8 @@ That command:
    - queues the six files in `documents/` as shared policies
    - starts the background worker
 
-Open http://localhost:8000. In **Settings**, paste `alice-test-key-123` and your OpenAI key, then ask a question.
+Open http://localhost:8000. In the **Settings** panel on the left, paste `alice-test-key-123` and your OpenAI
+key and press Save. Then click one of the eight sample-question cards, or type a question and press Enter.
 
 Reset everything with `docker compose down -v && docker compose up --build`.
 

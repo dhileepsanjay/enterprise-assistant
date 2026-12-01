@@ -4,104 +4,84 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Enterprise Assistant</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Ctext x='16' y='21' font-size='13' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='700'%3EEA%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <h1>Enterprise Assistant</h1>
-    <nav>
-      <button class="tab active" data-tab="ask">Ask</button>
-      <button class="tab" data-tab="documents">Documents</button>
-      <button class="tab" data-tab="settings">Settings</button>
-    </nav>
-    <div class="key-status">
-      <span id="user-key-badge" class="badge off">User key: not set</span>
-      <span id="model-key-badge" class="badge off">Model key: not set</span>
-    </div>
-  </header>
-
-  <div id="error" class="error hidden" role="alert"></div>
-
-  <main>
-    <!-- ASK -->
-    <section id="tab-ask" class="panel">
-      <form id="ask-form">
-        <label for="question">Question</label>
-        <textarea id="question" rows="3" placeholder="e.g. What is the refund window for a delivered order?" required></textarea>
-        <div class="row">
-          <button type="submit" id="ask-btn">Ask</button>
-          <select id="samples">
-            <option value="">Sample questions…</option>
-          </select>
-        </div>
-      </form>
-
-      <div id="result" class="hidden">
-        <div class="result-head">
-          <span id="route" class="route"></span>
-          <span id="elapsed" class="muted"></span>
-        </div>
-        <h3>Answer</h3>
-        <p id="answer" class="answer"></p>
-
-        <div id="missing-box" class="hidden">
-          <h3>Missing / not supported</h3>
-          <ul id="missing" class="missing"></ul>
-        </div>
-
-        <div id="rejected-box" class="hidden">
-          <h3>SQL that was rejected or failed</h3>
-          <p id="rejected-reason" class="warn"></p>
-          <pre id="rejected-sql"></pre>
-        </div>
-
-        <div id="sql-box" class="hidden">
-          <h3>SQL that ran (read-only role)</h3>
-          <pre id="sql"></pre>
-          <h3>Rows <span id="row-count" class="muted"></span></h3>
-          <div class="table-wrap"><table id="rows"></table></div>
-        </div>
-
-        <div id="sources-box" class="hidden">
-          <h3>Document excerpts cited</h3>
-          <div id="sources"></div>
+  <div class="app">
+    <!-- ============ SIDEBAR ============ -->
+    <aside id="sidebar" class="sidebar">
+      <div class="brand">
+        <div class="logo">EA</div>
+        <div>
+          <div class="brand-name">Enterprise Assistant</div>
+          <div class="brand-sub">Store data + policy documents</div>
         </div>
       </div>
-    </section>
 
-    <!-- DOCUMENTS -->
-    <section id="tab-documents" class="panel hidden">
-      <form id="upload-form" class="row">
-        <input type="file" id="file" accept=".pdf,.txt,application/pdf,text/plain" required>
-        <button type="submit" id="upload-btn">Upload</button>
-      </form>
-      <p class="muted">PDF or TXT, up to 10 MB. Your uploads are visible only to you. Shared company policies are visible to everyone.</p>
-      <p id="upload-msg" class="muted"></p>
-      <div class="table-wrap">
-        <table id="docs">
-          <thead><tr><th>File</th><th>Owner</th><th>Status</th><th>Chunks</th><th>Error</th><th>Uploaded</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </section>
+      <button id="new-chat" class="btn ghost full">+ New chat</button>
 
-    <!-- SETTINGS -->
-    <section id="tab-settings" class="panel hidden">
-      <form id="settings-form">
-        <label for="user-key">User key (Authorization: Bearer …)</label>
-        <input id="user-key" type="text" autocomplete="off" placeholder="alice-test-key-123">
-        <label for="model-key">OpenAI API key (sent as X-Model-Api-Key, kept in this tab only)</label>
-        <input id="model-key" type="password" autocomplete="off" placeholder="sk-…">
-        <div class="row">
-          <button type="submit">Save</button>
-          <button type="button" id="clear-keys" class="secondary">Clear</button>
+      <section class="side-section">
+        <div class="side-title">
+          Settings
+          <span class="key-status">
+            <span id="user-key-badge" class="dot off" title="User key"></span>
+            <span id="model-key-badge" class="dot off" title="Model key"></span>
+          </span>
         </div>
-        <p id="settings-msg" class="muted"></p>
-        <p class="muted">Keys are stored in <code>sessionStorage</code> (cleared when this tab closes), never in
-          <code>localStorage</code> or cookies. The model key is used by the server for your request only and is not saved.</p>
+        <form id="settings-form" autocomplete="off">
+          <label for="user-key">User key <span id="user-key-state" class="state off">not set</span></label>
+          <input id="user-key" type="text" placeholder="alice-test-key-123" spellcheck="false">
+          <label for="model-key">OpenAI API key <span id="model-key-state" class="state off">not set</span></label>
+          <input id="model-key" type="password" placeholder="sk-…" spellcheck="false">
+          <div class="row">
+            <button type="submit" class="btn small">Save</button>
+            <button type="button" id="clear-keys" class="btn small ghost">Clear</button>
+          </div>
+          <p id="settings-msg" class="hint"></p>
+          <p class="hint">Keys live in this tab's <code>sessionStorage</code> only. The model key is sent per request
+            and never stored on the server.</p>
+        </form>
+      </section>
+
+      <section class="side-section grow">
+        <div class="side-title">Documents</div>
+        <form id="upload-form" class="upload">
+          <label for="file" class="dropzone" id="dropzone">
+            <span>Drop a PDF/TXT here or <u>browse</u></span>
+            <input type="file" id="file" accept=".pdf,.txt,application/pdf,text/plain">
+          </label>
+        </form>
+        <p id="upload-msg" class="hint"></p>
+        <ul id="docs" class="docs"></ul>
+      </section>
+    </aside>
+
+    <!-- ============ CHAT ============ -->
+    <main class="chat">
+      <header class="chat-head">
+        <button id="menu" class="btn ghost icon" aria-label="Toggle sidebar">☰</button>
+        <div class="chat-title">Ask about customers, orders, revenue and policies</div>
+      </header>
+
+      <div id="messages" class="messages" aria-live="polite">
+        <div id="welcome" class="welcome">
+          <div class="logo big">EA</div>
+          <h2>How can I help?</h2>
+          <p>I answer from the store database and the policy documents only. If the data doesn't support
+            something, I'll tell you instead of guessing.</p>
+          <div id="suggestions" class="suggestions"></div>
+        </div>
+      </div>
+
+      <form id="composer" class="composer">
+        <textarea id="question" rows="1" placeholder="Ask a question… (Enter to send, Shift+Enter for a new line)"
+          maxlength="1000"></textarea>
+        <button id="send" type="submit" class="btn send" aria-label="Send">➤</button>
       </form>
-    </section>
-  </main>
+      <div class="footnote">Each question is answered independently. Answers cite the SQL and document excerpts they used.</div>
+    </main>
+  </div>
 
   <script src="config.js"></script>
   <script src="app.js"></script>

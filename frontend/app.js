@@ -1,21 +1,35 @@
-// Plain JS frontend. All dynamic text is inserted with textContent (no innerHTML), so answers,
-// excerpts and filenames cannot inject markup.
+// Chat-style frontend in plain JS.
+// Safety: all server/model text is inserted with textContent or text nodes (never innerHTML),
+// so answers, excerpts and filenames cannot inject markup.
 (function () {
   const API = window.API_BASE || "";
   const $ = (id) => document.getElementById(id);
 
   const SAMPLES = [
-    "How many orders did Rahul Sharma place? Count every status.",
-    "What is the total revenue from customers in Hyderabad?",
-    "How many distinct customers have at least one order with status pending?",
-    "What is the refund window for a delivered order?",
-    "A customer received a Laptop Pro 14 forty-five days ago and reports a manufacturing defect. What outcomes do the policies allow, and what must support do?",
-    "How many distinct customers in Hyderabad have at least one pending order, and within how many business days must a pending order be dispatched?",
-    "What is the total revenue from products covered by the premium warranty, and how long does that warranty last?",
-    "How many days of annual leave does customer Rahul Sharma earn from his orders?",
+    ["sql", "How many orders did Rahul Sharma place? Count every status."],
+    ["sql", "What is the total revenue from customers in Hyderabad?"],
+    ["sql", "How many distinct customers have at least one order with status pending?"],
+    ["documents", "What is the refund window for a delivered order?"],
+    ["documents", "A customer received a Laptop Pro 14 forty-five days ago and reports a manufacturing defect. What outcomes do the policies allow, and what must support do?"],
+    ["hybrid", "How many distinct customers in Hyderabad have at least one pending order, and within how many business days must a pending order be dispatched?"],
+    ["hybrid", "What is the total revenue from products covered by the premium warranty, and how long does that warranty last?"],
+    ["hybrid", "How many days of annual leave does customer Rahul Sharma earn from his orders?"],
   ];
 
-  // ---------- keys (sessionStorage only) ----------
+  // ---------------- small DOM helper ----------------
+  function el(tag, props = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === "class") node.className = v;
+      else if (k === "text") node.textContent = v;
+      else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+      else node.setAttribute(k, v);
+    }
+    for (const c of children.flat()) if (c != null) node.append(c);
+    return node;
+  }
+
+  // ---------------- keys (sessionStorage only) ----------------
   const store = {
     get: (k) => { try { return sessionStorage.getItem(k) || ""; } catch { return ""; } },
     set: (k, v) => { try { v ? sessionStorage.setItem(k, v) : sessionStorage.removeItem(k); } catch {} },
@@ -24,20 +38,17 @@
   const modelKey = () => store.get("modelKey");
 
   function renderKeyStatus() {
-    const u = $("user-key-badge"), m = $("model-key-badge");
-    u.textContent = "User key: " + (userKey() ? "set" : "not set");
-    u.className = "badge " + (userKey() ? "on" : "off");
-    m.textContent = "Model key: " + (modelKey() ? "set" : "not set");
-    m.className = "badge " + (modelKey() ? "on" : "off");
+    for (const [badge, state, val] of [["user-key-badge", "user-key-state", userKey()], ["model-key-badge", "model-key-state", modelKey()]]) {
+      $(badge).className = "dot " + (val ? "on" : "off");
+      $(state).className = "state " + (val ? "on" : "off");
+      $(state).textContent = val ? "set" : "not set";
+    }
   }
 
-  // ---------- errors ----------
-  function showError(msg) { const e = $("error"); e.textContent = msg; e.classList.remove("hidden"); }
-  function clearError() { $("error").classList.add("hidden"); }
-
+  // ---------------- API ----------------
   async function api(path, { method = "GET", body, form, needsModel = false } = {}) {
-    if (!userKey()) throw new Error("Set your user key in Settings first.");
-    if (needsModel && !modelKey()) throw new Error("Set your OpenAI API key in Settings first.");
+    if (!userKey()) throw new Error("Add your user key in Settings (left panel) first.");
+    if (needsModel && !modelKey()) throw new Error("Add your OpenAI API key in Settings (left panel) first.");
     const headers = { Authorization: "Bearer " + userKey() };
     if (needsModel) headers["X-Model-Api-Key"] = modelKey();
     if (body) headers["Content-Type"] = "application/json";
@@ -48,26 +59,131 @@
       throw new Error("Cannot reach the server. Is the backend running?");
     }
     let data = null;
-    try { data = await res.json(); } catch { /* non-JSON error page */ }
-    if (!res.ok) {
-      const msg = data && data.error ? data.error.message : `Request failed (HTTP ${res.status}).`;
-      throw new Error(msg);
-    }
+    try { data = await res.json(); } catch { /* not JSON */ }
+    if (!res.ok) throw new Error(data && data.error ? data.error.message : `Request failed (HTTP ${res.status}).`);
     return data;
   }
 
-  // ---------- tabs ----------
-  document.querySelectorAll(".tab").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b === btn));
-      document.querySelectorAll(".panel").forEach((p) => p.classList.add("hidden"));
-      $("tab-" + btn.dataset.tab).classList.remove("hidden");
-      clearError();
-      if (btn.dataset.tab === "documents") loadDocs();
-    })
-  );
+  // ---------------- chat ----------------
+  const messages = $("messages");
+  const input = $("question");
+  let busy = false;
 
-  // ---------- settings ----------
+  function scrollDown() { messages.scrollTop = messages.scrollHeight; }
+
+  function addUser(text) {
+    $("welcome").style.display = "none";
+    messages.append(el("div", { class: "msg user" }, el("div", { class: "bubble", text })));
+    scrollDown();
+  }
+
+  function addBot(content, extraClass = "") {
+    const bubble = el("div", { class: "bubble" }, content);
+    const msg = el("div", { class: "msg bot " + extraClass }, el("div", { class: "avatar", text: "EA" }), bubble);
+    messages.append(msg);
+    scrollDown();
+    return msg;
+  }
+
+  // Highlight [D1] citations and "(database)" tags in the answer, using text nodes only.
+  function formatAnswer(text) {
+    const frag = document.createDocumentFragment();
+    const re = /(\[D\d+\]|\(database\))/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) frag.append(document.createTextNode(text.slice(last, m.index)));
+      frag.append(el("span", { class: m[0].startsWith("[") ? "cite" : "dbtag", text: m[0] }));
+      last = m.index + m[0].length;
+    }
+    frag.append(document.createTextNode(text.slice(last)));
+    return el("div", { class: "answer" }, frag);
+  }
+
+  function table(rows) {
+    if (!rows.length) return el("div", { class: "hint", text: "No rows." });
+    const cols = Object.keys(rows[0]);
+    return el("div", { class: "table-wrap" },
+      el("table", {},
+        el("thead", {}, el("tr", {}, cols.map((c) => el("th", { text: c })))),
+        el("tbody", {}, rows.map((r) => el("tr", {}, cols.map((c) => el("td", { text: r[c] === null ? "NULL" : String(r[c]) })))))
+      )
+    );
+  }
+
+  function section(title, body, { open = false, cls = "" } = {}) {
+    const d = el("details", { class: cls }, el("summary", { text: title }), el("div", { class: "content" }, body));
+    if (open) d.open = true;
+    return d;
+  }
+
+  function renderAnswer(d, seconds) {
+    const parts = [
+      el("div", { class: "bubble-head" },
+        el("span", { class: "route " + d.route, text: d.route }),
+        el("span", { text: `${seconds.toFixed(1)}s` })),
+      formatAnswer(d.answer),
+    ];
+    if (d.missing && d.missing.length) {
+      parts.push(el("div", { class: "missing" },
+        el("strong", { text: "Not supported by the data" }),
+        el("ul", {}, d.missing.map((m) => el("li", { text: m })))));
+    }
+    if (d.sources && d.sources.length) {
+      parts.push(section(`Document excerpts (${d.sources.length})`,
+        d.sources.map((s) => el("div", { class: "source" },
+          el("div", { class: "doc", text: `[${s.id}] ${s.document} · chunk ${s.chunk_index}` }),
+          el("div", { class: "text", text: s.excerpt }))),
+        { open: d.sources.length <= 2 }));
+    }
+    if (d.sql) {
+      parts.push(section("SQL that ran (read-only role)", el("pre", { text: d.sql })));
+      parts.push(section(`Result rows (${d.rows.length})`, table(d.rows), { open: d.rows.length > 0 && d.rows.length <= 10 }));
+    }
+    if (d.rejected_sql) {
+      parts.push(section(`SQL ${d.rejected_sql.stage === "validation" ? "rejected" : "failed"}: ${d.rejected_sql.reason}`,
+        el("pre", { text: d.rejected_sql.sql || "(no SQL)" }), { cls: "rejected" }));
+    }
+    return parts;
+  }
+
+  async function send(question) {
+    question = question.trim();
+    if (!question || busy) return;
+    if (question.length < 3) return;
+    busy = true; $("send").disabled = true;
+    addUser(question);
+    input.value = ""; autosize();
+    const pending = addBot(el("div", { class: "typing" }, el("span"), el("span"), el("span")));
+    const t0 = performance.now();
+    try {
+      const data = await api("/ask", { method: "POST", body: { question }, needsModel: true });
+      pending.querySelector(".bubble").replaceChildren(...renderAnswer(data, (performance.now() - t0) / 1000));
+    } catch (err) {
+      pending.classList.add("error");
+      pending.querySelector(".bubble").replaceChildren(el("div", { text: "⚠ " + err.message }));
+    } finally {
+      busy = false; $("send").disabled = false; scrollDown(); input.focus();
+    }
+  }
+
+  function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 180) + "px"; }
+  input.addEventListener("input", autosize);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input.value); }
+  });
+  $("composer").addEventListener("submit", (e) => { e.preventDefault(); send(input.value); });
+
+  SAMPLES.forEach(([route, q], i) =>
+    $("suggestions").append(el("button", { class: "chip", type: "button", onclick: () => send(q) },
+      el("span", { class: "tag", style: `color: var(--${route})`, text: `${i + 1} · ${route}` }), q)));
+
+  $("new-chat").addEventListener("click", () => {
+    messages.querySelectorAll(".msg").forEach((m) => m.remove());
+    $("welcome").style.display = "";
+    input.focus();
+  });
+
+  // ---------------- settings ----------------
   $("user-key").value = userKey();
   $("model-key").value = modelKey();
   $("settings-form").addEventListener("submit", async (e) => {
@@ -75,144 +191,79 @@
     store.set("userKey", $("user-key").value.trim());
     store.set("modelKey", $("model-key").value.trim());
     renderKeyStatus();
-    clearError();
-    $("settings-msg").textContent = "Saved. Checking user key…";
+    const msg = $("settings-msg");
+    msg.className = "hint"; msg.textContent = "Checking user key…";
     try {
       const me = await api("/me");
-      $("settings-msg").textContent = `Saved. Signed in as ${me.name}.`;
+      msg.textContent = `Saved. Signed in as ${me.name}.` + (modelKey() ? "" : " Add an OpenAI key to ask questions.");
+      loadDocs();
     } catch (err) {
-      $("settings-msg").textContent = "";
-      showError(err.message);
+      msg.className = "hint error"; msg.textContent = err.message;
     }
   });
   $("clear-keys").addEventListener("click", () => {
     store.set("userKey", ""); store.set("modelKey", "");
     $("user-key").value = ""; $("model-key").value = "";
-    $("settings-msg").textContent = "Keys cleared.";
+    $("settings-msg").className = "hint"; $("settings-msg").textContent = "Keys cleared.";
+    $("docs").replaceChildren();
     renderKeyStatus();
   });
 
-  // ---------- ask ----------
-  SAMPLES.forEach((q, i) => {
-    const o = document.createElement("option");
-    o.value = q; o.textContent = `${i + 1}. ${q}`;
-    $("samples").appendChild(o);
-  });
-  $("samples").addEventListener("change", (e) => { if (e.target.value) $("question").value = e.target.value; });
-
-  $("ask-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    clearError();
-    const btn = $("ask-btn");
-    btn.disabled = true; btn.textContent = "Thinking…";
-    const t0 = performance.now();
-    try {
-      const data = await api("/ask", { method: "POST", body: { question: $("question").value }, needsModel: true });
-      renderAnswer(data, performance.now() - t0);
-    } catch (err) {
-      $("result").classList.add("hidden");
-      showError(err.message);
-    } finally {
-      btn.disabled = false; btn.textContent = "Ask";
-    }
-  });
-
-  function renderAnswer(d, ms) {
-    $("result").classList.remove("hidden");
-    const r = $("route"); r.textContent = d.route; r.className = "route " + d.route;
-    $("elapsed").textContent = `${(ms / 1000).toFixed(1)}s`;
-    $("answer").textContent = d.answer;
-
-    const missing = $("missing"); missing.replaceChildren();
-    (d.missing || []).forEach((m) => { const li = document.createElement("li"); li.textContent = m; missing.appendChild(li); });
-    $("missing-box").classList.toggle("hidden", !(d.missing || []).length);
-
-    $("rejected-box").classList.toggle("hidden", !d.rejected_sql);
-    if (d.rejected_sql) {
-      $("rejected-reason").textContent = `Failed ${d.rejected_sql.stage}: ${d.rejected_sql.reason}`;
-      $("rejected-sql").textContent = d.rejected_sql.sql || "(none)";
-    }
-
-    $("sql-box").classList.toggle("hidden", !d.sql);
-    if (d.sql) {
-      $("sql").textContent = d.sql;
-      $("row-count").textContent = `(${d.rows.length})`;
-      renderTable($("rows"), d.rows);
-    }
-
-    const src = $("sources"); src.replaceChildren();
-    (d.sources || []).forEach((s) => {
-      const div = document.createElement("div"); div.className = "source";
-      const h = document.createElement("div"); h.className = "doc";
-      h.textContent = `[${s.id}] ${s.document} (chunk ${s.chunk_index})`;
-      const p = document.createElement("pre"); p.textContent = s.excerpt;
-      div.append(h, p); src.appendChild(div);
-    });
-    $("sources-box").classList.toggle("hidden", !(d.sources || []).length);
-  }
-
-  function renderTable(table, rows) {
-    table.replaceChildren();
-    if (!rows.length) { const tr = table.insertRow(); tr.insertCell().textContent = "No rows."; return; }
-    const cols = Object.keys(rows[0]);
-    const head = table.createTHead().insertRow();
-    cols.forEach((c) => { const th = document.createElement("th"); th.textContent = c; head.appendChild(th); });
-    const body = table.createTBody();
-    rows.forEach((row) => {
-      const tr = body.insertRow();
-      cols.forEach((c) => { tr.insertCell().textContent = row[c] === null ? "NULL" : String(row[c]); });
-    });
-  }
-
-  // ---------- documents ----------
+  // ---------------- documents ----------------
   let pollTimer = null;
 
   async function loadDocs() {
-    if (!userKey()) { showError("Set your user key in Settings first."); return; }
+    clearTimeout(pollTimer);
+    if (!userKey()) return;
     try {
       const { documents } = await api("/documents");
       renderDocs(documents);
-      const busy = documents.some((d) => d.status === "uploaded" || d.status === "processing");
-      clearTimeout(pollTimer);
-      if (busy || !$("tab-documents").classList.contains("hidden")) {
-        pollTimer = setTimeout(loadDocs, busy ? 1500 : 5000);
-      }
-    } catch (err) { showError(err.message); }
+      const working = documents.some((d) => d.status === "uploaded" || d.status === "processing");
+      pollTimer = setTimeout(loadDocs, working ? 1500 : 10000);   // live status without a page reload
+    } catch (err) {
+      $("upload-msg").className = "hint error"; $("upload-msg").textContent = err.message;
+    }
   }
 
   function renderDocs(docs) {
-    const tbody = $("docs").tBodies[0]; tbody.replaceChildren();
-    docs.forEach((d) => {
-      const tr = tbody.insertRow();
-      tr.insertCell().textContent = d.filename;
-      tr.insertCell().textContent = d.shared ? "shared (company)" : "you";
-      const st = tr.insertCell(); st.textContent = d.status; st.className = "status " + d.status;
-      tr.insertCell().textContent = d.chunk_count ?? "";
-      tr.insertCell().textContent = d.error || "";
-      tr.insertCell().textContent = new Date(d.created_at).toLocaleString();
-    });
+    $("docs").replaceChildren(...docs.map((d) =>
+      el("li", {},
+        el("div", { class: "name" },
+          el("span", { class: "fname", title: d.filename, text: d.filename }),
+          el("span", { class: "pill " + d.status, text: d.status })),
+        el("div", { class: "meta", text: (d.shared ? "Shared policy" : "Your upload") + (d.chunk_count != null ? ` · ${d.chunk_count} chunks` : "") }),
+        d.error ? el("div", { class: "err", text: d.error }) : null)));
   }
 
-  $("upload-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    clearError();
-    const f = $("file").files[0];
-    if (!f) return;
-    const form = new FormData(); form.append("file", f);
-    $("upload-btn").disabled = true;
+  async function upload(file) {
+    if (!file) return;
+    const msg = $("upload-msg");
+    msg.className = "hint"; msg.textContent = `Uploading ${file.name}…`;
+    const form = new FormData(); form.append("file", file);
     try {
       const doc = await api("/documents", { method: "POST", form });
-      $("upload-msg").textContent = doc.duplicate
-        ? `"${doc.filename}" was already uploaded; reusing document ${doc.id} (no new chunks).`
-        : `Uploaded "${doc.filename}" as ${doc.id}. Processing in the background…`;
-      $("file").value = "";
+      msg.textContent = doc.duplicate
+        ? `${doc.filename} was already uploaded; reusing it (no new chunks).`
+        : `${doc.filename} uploaded. Processing in the background…`;
       loadDocs();
-    } catch (err) { showError(err.message); }
-    finally { $("upload-btn").disabled = false; }
-  });
-
-  renderKeyStatus();
-  if (!userKey() || !modelKey()) {
-    document.querySelector('.tab[data-tab="settings"]').click();
+    } catch (err) {
+      msg.className = "hint error"; msg.textContent = err.message;
+    } finally {
+      $("file").value = "";
+    }
   }
+
+  $("file").addEventListener("change", (e) => upload(e.target.files[0]));
+  const dz = $("dropzone");
+  dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("over"); });
+  dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+  dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("over"); upload(e.dataTransfer.files[0]); });
+
+  // ---------------- mobile sidebar ----------------
+  $("menu").addEventListener("click", () => $("sidebar").classList.toggle("open"));
+
+  // ---------------- start ----------------
+  renderKeyStatus();
+  loadDocs();
+  if (!userKey()) $("user-key").focus(); else input.focus();
 })();
