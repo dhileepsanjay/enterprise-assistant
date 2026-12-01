@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Enterprise Assistant</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Enterprise Assistant</h1>
+    <nav>
+      <button class="tab active" data-tab="ask">Ask</button>
+      <button class="tab" data-tab="documents">Documents</button>
+      <button class="tab" data-tab="settings">Settings</button>
+    </nav>
+    <div class="key-status">
+      <span id="user-key-badge" class="badge off">User key: not set</span>
+      <span id="model-key-badge" class="badge off">Model key: not set</span>
+    </div>
+  </header>
+
+  <div id="error" class="error hidden" role="alert"></div>
+
+  <main>
+    <!-- ASK -->
+    <section id="tab-ask" class="panel">
+      <form id="ask-form">
+        <label for="question">Question</label>
+        <textarea id="question" rows="3" placeholder="e.g. What is the refund window for a delivered order?" required></textarea>
+        <div class="row">
+          <button type="submit" id="ask-btn">Ask</button>
+          <select id="samples">
+            <option value="">Sample questions…</option>
+          </select>
+        </div>
+      </form>
+
+      <div id="result" class="hidden">
+        <div class="result-head">
+          <span id="route" class="route"></span>
+          <span id="elapsed" class="muted"></span>
+        </div>
+        <h3>Answer</h3>
+        <p id="answer" class="answer"></p>
+
+        <div id="missing-box" class="hidden">
+          <h3>Missing / not supported</h3>
+          <ul id="missing" class="missing"></ul>
+        </div>
+
+        <div id="rejected-box" class="hidden">
+          <h3>SQL that was rejected or failed</h3>
+          <p id="rejected-reason" class="warn"></p>
+          <pre id="rejected-sql"></pre>
+        </div>
+
+        <div id="sql-box" class="hidden">
+          <h3>SQL that ran (read-only role)</h3>
+          <pre id="sql"></pre>
+          <h3>Rows <span id="row-count" class="muted"></span></h3>
+          <div class="table-wrap"><table id="rows"></table></div>
+        </div>
+
+        <div id="sources-box" class="hidden">
+          <h3>Document excerpts cited</h3>
+          <div id="sources"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DOCUMENTS -->
+    <section id="tab-documents" class="panel hidden">
+      <form id="upload-form" class="row">
+        <input type="file" id="file" accept=".pdf,.txt,application/pdf,text/plain" required>
+        <button type="submit" id="upload-btn">Upload</button>
+      </form>
+      <p class="muted">PDF or TXT, up to 10 MB. Your uploads are visible only to you. Shared company policies are visible to everyone.</p>
+      <p id="upload-msg" class="muted"></p>
+      <div class="table-wrap">
+        <table id="docs">
+          <thead><tr><th>File</th><th>Owner</th><th>Status</th><th>Chunks</th><th>Error</th><th>Uploaded</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="tab-settings" class="panel hidden">
+      <form id="settings-form">
+        <label for="user-key">User key (Authorization: Bearer …)</label>
+        <input id="user-key" type="text" autocomplete="off" placeholder="alice-test-key-123">
+        <label for="model-key">OpenAI API key (sent as X-Model-Api-Key, kept in this tab only)</label>
+        <input id="model-key" type="password" autocomplete="off" placeholder="sk-…">
+        <div class="row">
+          <button type="submit">Save</button>
+          <button type="button" id="clear-keys" class="secondary">Clear</button>
+        </div>
+        <p id="settings-msg" class="muted"></p>
+        <p class="muted">Keys are stored in <code>sessionStorage</code> (cleared when this tab closes), never in
+          <code>localStorage</code> or cookies. The model key is used by the server for your request only and is not saved.</p>
+      </form>
+    </section>
+  </main>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
