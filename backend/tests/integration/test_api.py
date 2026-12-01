@@ -77,7 +77,7 @@ def test_sql_route(client, fake_llm):
     fake_llm.plan = {"route": "sql", "sql": Q1_SQL, "doc_query": None}
     fake_llm.answer = {"answer": "Rahul Sharma placed 4 orders (database).", "cited": [], "missing": []}
     d = ask(client, "How many orders did Rahul Sharma place?").json()
-    assert d["route"] == "sql"
+    assert d["route"] == "sql" and d["model"].startswith("openai:")
     assert d["rows"] == [{"orders": 4}]
     assert d["sql"].startswith("SELECT * FROM (") and "Rahul Sharma" in d["sql"]   # the SQL that actually ran
     assert d["sources"] == [] and d["missing"] == []

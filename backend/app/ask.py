@@ -215,6 +215,7 @@ def answer_question(user: User, question: str, model_key: str) -> dict:
     ]
 
     response = {
+        "model": llm.model_label(model_key),
         "route": route,
         "answer": answer,
         "sql": result.sql if result else None,

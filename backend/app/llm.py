@@ -1,4 +1,4 @@
-"""Thin client for the OpenAI Chat Completions API (JSON mode).
+"""Thin client for an OpenAI-compatible Chat Completions API (JSON mode): OpenAI or OpenRouter.
 
 The API key is a function argument, used for one HTTP call, and never logged or put in an error.
 """
@@ -14,13 +14,26 @@ from .errors import AppError
 log = logging.getLogger(__name__)
 
 
+def provider_for(api_key: str) -> tuple[str, str, str]:
+    """(provider name, base URL, model) for this key. OpenRouter keys start with 'sk-or-'."""
+    if api_key.startswith("sk-or-"):
+        return "openrouter", config.OPENROUTER_BASE_URL, config.OPENROUTER_MODEL
+    return "openai", config.OPENAI_BASE_URL, config.OPENAI_MODEL
+
+
+def model_label(api_key: str) -> str:
+    provider, _, model = provider_for(api_key)
+    return f"{provider}:{model}"
+
+
 def chat_json(api_key: str, system: str, user: str) -> dict:
+    _, base_url, model = provider_for(api_key)
     try:
         resp = httpx.post(
-            f"{config.OPENAI_BASE_URL}/chat/completions",
+            f"{base_url}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}"},
             json={
-                "model": config.OPENAI_MODEL,
+                "model": model,
                 "temperature": 0,
                 "max_tokens": config.MODEL_MAX_TOKENS,
                 "response_format": {"type": "json_object"},

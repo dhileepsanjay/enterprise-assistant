@@ -48,7 +48,7 @@
   // ---------------- API ----------------
   async function api(path, { method = "GET", body, form, needsModel = false } = {}) {
     if (!userKey()) throw new Error("Add your user key in Settings (left panel) first.");
-    if (needsModel && !modelKey()) throw new Error("Add your OpenAI API key in Settings (left panel) first.");
+    if (needsModel && !modelKey()) throw new Error("Add your model API key (OpenAI or OpenRouter) in Settings (left panel) first.");
     const headers = { Authorization: "Bearer " + userKey() };
     if (needsModel) headers["X-Model-Api-Key"] = modelKey();
     if (body) headers["Content-Type"] = "application/json";
@@ -120,7 +120,7 @@
     const parts = [
       el("div", { class: "bubble-head" },
         el("span", { class: "route " + d.route, text: d.route }),
-        el("span", { text: `${seconds.toFixed(1)}s` })),
+        el("span", { text: `${seconds.toFixed(1)}s` + (d.model ? ` · ${d.model}` : "") })),
       formatAnswer(d.answer),
     ];
     if (d.missing && d.missing.length) {
@@ -196,7 +196,7 @@
     msg.className = "hint"; msg.textContent = "Checking user key…";
     try {
       const me = await api("/me");
-      msg.textContent = `Saved. Signed in as ${me.name}.` + (modelKey() ? "" : " Add an OpenAI key to ask questions.");
+      msg.textContent = `Saved. Signed in as ${me.name}.` + (modelKey() ? "" : " Add a model API key to ask questions.");
       loadDocs();
     } catch (err) {
       msg.className = "hint error"; msg.textContent = err.message;

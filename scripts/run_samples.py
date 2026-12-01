@@ -1,7 +1,7 @@
 """Run the eight sample questions against a running API and write docs/sample-answers.md.
 
 Usage:
-    OPENAI_API_KEY=sk-... python3 scripts/run_samples.py [--base http://localhost:8000] [--user-key alice-test-key-123]
+    OPENAI_API_KEY=<OpenAI or OpenRouter key> python3 scripts/run_samples.py [--base http://localhost:8000] [--user-key alice-test-key-123]
 
 Standard library only. The model key is read from the OPENAI_API_KEY environment variable (or prompted
 for), sent as X-Model-Api-Key, and not written anywhere.
@@ -77,7 +77,7 @@ def main():
     p.add_argument("--base", default="http://localhost:8000")
     p.add_argument("--user-key", default="alice-test-key-123")
     a = p.parse_args()
-    model_key = os.environ.get("OPENAI_API_KEY") or getpass.getpass("OpenAI API key: ")
+    model_key = os.environ.get("OPENAI_API_KEY") or getpass.getpass("Model API key (OpenAI sk-... or OpenRouter sk-or-...): ")
 
     results = []
     for expected, q in QUESTIONS:

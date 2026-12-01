@@ -16,10 +16,13 @@ DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://app:app@localhost:54329/e
 READONLY_DB_USER = os.getenv("READONLY_DB_USER", "assistant_ro")
 READONLY_DB_PASSWORD = os.getenv("READONLY_DB_PASSWORD", "assistant_ro_local_only")
 
-# LLM provider: OpenAI Chat Completions API. The key is NOT configured here;
-# it arrives per request in the X-Model-Api-Key header.
+# LLM provider. The key is NOT configured here; it arrives per request in the X-Model-Api-Key header.
+# The provider is picked from the key itself: "sk-or-..." keys go to OpenRouter, anything else to OpenAI.
+# Both speak the same Chat Completions API.
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "openai/gpt-4o-mini")
 MODEL_TIMEOUT_SECONDS = _int("MODEL_TIMEOUT_SECONDS", 45)
 # Cap on output tokens per call. Our JSON replies are short; without a cap, providers such as OpenRouter
 # reserve credit for the model's maximum output and can refuse with HTTP 402 on a low balance.
