@@ -1,0 +1,41 @@
+name: enterprise-assistant-takehome
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: enterprise
+    ports:
+      - "54329:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./seed:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d enterprise"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://app:app@postgres:5432/enterprise
+      READONLY_DB_USER: assistant_ro
+      READONLY_DB_PASSWORD: ${READONLY_DB_PASSWORD:-assistant_ro_local_only}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      TEST_USERS: ${TEST_USERS:-alice:alice-test-key-123,bob:bob-test-key-456}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      WORKER_DEMO_DELAY_SECONDS: ${WORKER_DEMO_DELAY_SECONDS:-2}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:

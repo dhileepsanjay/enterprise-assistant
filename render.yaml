@@ -1,0 +1,23 @@
+# Render Blueprint: one web service (API + static frontend) built from backend/Dockerfile.
+# Postgres is external (Neon or Supabase, both have pgvector). Set DATABASE_URL in the Render dashboard.
+services:
+  - type: web
+    name: enterprise-assistant
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false            # paste the Neon/Supabase connection string (with ?sslmode=require)
+      - key: READONLY_DB_PASSWORD
+        generateValue: true
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: TEST_USERS
+        sync: false            # e.g. alice:<random>,bob:<random>
+      - key: CORS_ORIGINS
+        value: ""              # same origin; set to the frontend URL if hosted separately
+      - key: WORKER_DEMO_DELAY_SECONDS
+        value: "2"
