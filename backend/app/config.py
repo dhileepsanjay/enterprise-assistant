@@ -1,0 +1,50 @@
+"""All runtime settings come from environment variables (see .env.example)."""
+
+import os
+from pathlib import Path
+
+
+def _int(name: str, default: int) -> int:
+    return int(os.getenv(name, str(default)))
+
+
+# Admin connection (owner of the schema). Used for migrations, auth, documents, chunks.
+# Never used to run SQL that the model wrote.
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://app:app@localhost:54329/enterprise")
+
+# Read-only role that runs model-generated SQL. The app creates/updates it at startup.
+READONLY_DB_USER = os.getenv("READONLY_DB_USER", "assistant_ro")
+READONLY_DB_PASSWORD = os.getenv("READONLY_DB_PASSWORD", "assistant_ro_local_only")
+
+# LLM provider: OpenAI Chat Completions API. The key is NOT configured here;
+# it arrives per request in the X-Model-Api-Key header.
+OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+MODEL_TIMEOUT_SECONDS = _int("MODEL_TIMEOUT_SECONDS", 45)
+
+# SQL safety limits
+SQL_STATEMENT_TIMEOUT_MS = _int("SQL_STATEMENT_TIMEOUT_MS", 5000)
+SQL_MAX_ROWS = _int("SQL_MAX_ROWS", 200)
+ROWS_SENT_TO_MODEL = _int("ROWS_SENT_TO_MODEL", 50)
+
+# Retrieval
+RETRIEVAL_TOP_K = _int("RETRIEVAL_TOP_K", 5)
+
+# Uploads / worker
+MAX_UPLOAD_BYTES = _int("MAX_UPLOAD_BYTES", 10 * 1024 * 1024)
+WORKER_POLL_SECONDS = _int("WORKER_POLL_SECONDS", 2)
+WORKER_LEASE_SECONDS = _int("WORKER_LEASE_SECONDS", 120)
+WORKER_MAX_ATTEMPTS = _int("WORKER_MAX_ATTEMPTS", 3)
+# Optional artificial delay so the uploaded -> processing -> ready transition is visible in the UI.
+WORKER_DEMO_DELAY_SECONDS = float(os.getenv("WORKER_DEMO_DELAY_SECONDS", "0"))
+
+# Comma-separated list of allowed browser origins. Empty = same-origin only (frontend served by this app).
+CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
+
+ROOT = Path(__file__).resolve().parent.parent
+MIGRATIONS_DIR = ROOT / "migrations"
+SHARED_DOCUMENTS_DIR = Path(os.getenv("SHARED_DOCUMENTS_DIR", str(ROOT.parent / "documents")))
+FRONTEND_DIR = Path(os.getenv("FRONTEND_DIR", str(ROOT.parent / "frontend")))
+
+# Test users created at startup: name -> API key. Format "alice:key1,bob:key2".
+TEST_USERS = os.getenv("TEST_USERS", "alice:alice-test-key-123,bob:bob-test-key-456")

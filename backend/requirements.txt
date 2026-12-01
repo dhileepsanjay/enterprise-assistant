@@ -1,0 +1,8 @@
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+psycopg[binary,pool]==3.3.9
+httpx==0.29.0
+sqlglot==30.36.0
+pypdf==7.2.0
+python-multipart==0.0.34
+pytest==9.2.0

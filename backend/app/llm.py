@@ -1,0 +1,58 @@
+"""Thin client for the OpenAI Chat Completions API (JSON mode).
+
+The API key is a function argument, used for one HTTP call, and never logged or put in an error.
+"""
+
+import json
+import logging
+
+import httpx
+
+from . import config
+from .errors import AppError
+
+log = logging.getLogger(__name__)
+
+
+def chat_json(api_key: str, system: str, user: str) -> dict:
+    try:
+        resp = httpx.post(
+            f"{config.OPENAI_BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={
+                "model": config.OPENAI_MODEL,
+                "temperature": 0,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            },
+            timeout=config.MODEL_TIMEOUT_SECONDS,
+        )
+    except httpx.TimeoutException:
+        raise AppError(503, "model_unavailable", "The model did not respond in time. Try again.")
+    except httpx.HTTPError:
+        raise AppError(503, "model_unavailable", "Could not reach the model provider. Try again later.")
+
+    # Deliberately do not include the provider's response body: it can echo part of the key.
+    if resp.status_code == 401:
+        raise AppError(400, "model_key_invalid", "The model API key was rejected by OpenAI. Check the key in Settings.")
+    if resp.status_code == 403:
+        raise AppError(400, "model_key_forbidden", "The model API key is not allowed to use this model.")
+    if resp.status_code == 429:
+        raise AppError(429, "model_rate_limited", "The model provider is rate limiting this key or it has no quota left.")
+    if resp.status_code >= 500:
+        raise AppError(503, "model_unavailable", "The model provider is having problems. Try again later.")
+    if resp.status_code != 200:
+        log.warning("model returned HTTP %s", resp.status_code)
+        raise AppError(502, "model_error", f"The model provider returned HTTP {resp.status_code}.")
+
+    try:
+        content = resp.json()["choices"][0]["message"]["content"]
+        data = json.loads(content)
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+        return data
+    except (KeyError, IndexError, ValueError, TypeError):
+        raise AppError(502, "model_bad_output", "The model returned output that was not valid JSON.")
