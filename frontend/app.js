@@ -48,7 +48,7 @@
   // ---------------- API ----------------
   async function api(path, { method = "GET", body, form, needsModel = false } = {}) {
     if (!userKey()) throw new Error("Add your user key in Settings (left panel) first.");
-    if (needsModel && !modelKey()) throw new Error("Add your model API key (OpenAI or OpenRouter) in Settings (left panel) first.");
+    if (needsModel && !modelKey()) throw new Error("Add your OpenAI API key in Settings (left panel) first.");
     const headers = { Authorization: "Bearer " + userKey() };
     if (needsModel) headers["X-Model-Api-Key"] = modelKey();
     if (body) headers["Content-Type"] = "application/json";
@@ -120,12 +120,12 @@
     const parts = [
       el("div", { class: "bubble-head" },
         el("span", { class: "route " + d.route, text: d.route }),
-        el("span", { text: `${seconds.toFixed(1)}s` + (d.model ? ` · ${d.model}` : "") })),
+        el("span", { text: `${seconds.toFixed(1)}s` })),
       formatAnswer(d.answer),
     ];
     if (d.missing && d.missing.length) {
       parts.push(el("div", { class: "missing" },
-        el("strong", { text: "Not supported by the data" }),
+        el("strong", { text: "Missing or limited" }),
         el("ul", {}, d.missing.map((m) => el("li", { text: m })))));
     }
     if (d.sources && d.sources.length) {
@@ -196,7 +196,7 @@
     msg.className = "hint"; msg.textContent = "Checking user key…";
     try {
       const me = await api("/me");
-      msg.textContent = `Saved. Signed in as ${me.name}.` + (modelKey() ? "" : " Add a model API key to ask questions.");
+      msg.textContent = `Saved. Signed in as ${me.name}.` + (modelKey() ? "" : " Add an OpenAI API key to ask questions.");
       loadDocs();
     } catch (err) {
       msg.className = "hint error"; msg.textContent = err.message;
@@ -219,6 +219,9 @@
     try {
       const { documents } = await api("/documents");
       renderDocs(documents);
+      if ($("upload-msg").classList.contains("error")) {   // the server is reachable again: clear the old error
+        $("upload-msg").className = "hint"; $("upload-msg").textContent = "";
+      }
       const working = documents.some((d) => d.status === "uploaded" || d.status === "processing");
       pollTimer = setTimeout(loadDocs, working ? 1500 : 10000);   // live status without a page reload
     } catch (err) {

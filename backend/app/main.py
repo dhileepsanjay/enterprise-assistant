@@ -45,6 +45,15 @@ if config.CORS_ORIGINS:
     )
 
 
+@app.middleware("http")
+async def no_stale_frontend(request: Request, call_next):
+    """Make browsers revalidate the UI files, so a rebuilt frontend shows up without a hard refresh."""
+    response = await call_next(request)
+    if request.method == "GET" and (request.url.path == "/" or request.url.path.endswith((".html", ".js", ".css"))):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 @app.exception_handler(AppError)
 async def app_error_handler(request: Request, exc: AppError):
     return JSONResponse(status_code=exc.status, content={"error": {"code": exc.code, "message": exc.message}})

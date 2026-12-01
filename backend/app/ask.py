@@ -91,6 +91,8 @@ Rules:
 5. If any part of the question cannot be supported by the evidence, say so plainly and add a short
    description of that part to "missing". If the rows are empty, say no matching records were found.
 6. Be concise: one short paragraph or a few bullet points. Quote numbers exactly as they appear.
+7. When the rows are a list (more than 10 rows), do not repeat them all in the answer: say how many rows
+   came back, mention at most 5 examples, and say the full list is in the result table.
 
 Respond with JSON only:
 {"answer": "<text>", "cited": ["D1", ...], "missing": ["<short string>", ...]}"""
