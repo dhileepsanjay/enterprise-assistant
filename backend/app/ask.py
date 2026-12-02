@@ -28,8 +28,58 @@ CAPABILITIES = (
 )
 EXAMPLES = (
     "For example, try: \"How many orders did Rahul Sharma place?\", \"What is the refund window for a "
-    "delivered order?\" or \"What is the total revenue from customers in Hyderabad?\""
+    "delivered order?\" or \"What is the total revenue from customers in Hyderabad?\" "
+    "You can also ask \"What's in the database?\" for an overview of the data."
 )
+
+# "What's in the database?" -> an overview built from a real read-only query, no model call.
+_OVERVIEW = re.compile(
+    r"^\s*(please\s+)?("
+    r"what('?s| is| do you have| data is)?\s+(there\s+)?(stored\s+)?in\s+(the\s+|your\s+)?(database|db|data(set)?)"
+    r"|what\s+(data|information|info|tables)\s+(do\s+you\s+have|are\s+there|exist|is\s+available|can\s+you\s+access)"
+    r"|(which|what)\s+tables(\s+.*)?"
+    r"|(describe|explain|show(\s+me)?|list|tell\s+me\s+about)\s+(the\s+|your\s+)?(database|db|data|schema|tables)"
+    r"|(database|db|schema)\s+(overview|summary|structure)"
+    r")[\s?.!]*$", re.IGNORECASE)
+
+OVERVIEW_SQL = (
+    "SELECT (SELECT COUNT(*) FROM customers) AS customers, (SELECT COUNT(*) FROM products) AS products, "
+    "(SELECT COUNT(*) FROM orders) AS orders, (SELECT COUNT(*) FROM order_items) AS order_items"
+)
+TABLE_DESCRIPTIONS = (
+    ("customers", "store customers: name, email, city and sign-up date"),
+    ("products", "the catalog: SKU, name, category, list price and warranty tier (premium, standard or none)"),
+    ("orders", "one row per order: which customer, status (pending, shipped, delivered or cancelled) and order date"),
+    ("order_items", "the lines on each order: product, quantity and the price actually charged"),
+)
+
+
+def is_overview_question(message: str) -> bool:
+    return bool(_OVERVIEW.match(message))
+
+
+def database_overview(user: User) -> dict:
+    """Describe the four tables with live row counts (run through the normal validator + read-only role)."""
+    result = sql_guard.execute(sql_guard.validate(OVERVIEW_SQL))
+    counts = result.rows[0] if result.rows else {}
+    lines = [f"- {name} ({counts.get(name, 0):,} rows): {desc}" for name, desc in TABLE_DESCRIPTIONS]
+    titles = retrieval.visible_document_titles(user.id)
+    docs = (f"I can also search {len(titles)} document(s): {', '.join(titles)}." if titles
+            else "No documents are ready to search yet.")
+    answer = (
+        "The store database has 4 tables (database):\n" + "\n".join(lines) + "\n\n"
+        "Revenue isn't stored as a column; I calculate it from quantity x price charged, excluding cancelled "
+        f"orders.\n\n{docs}\n\nTry: \"How many customers are in Hyderabad?\" or \"Which product sold the most units?\""
+    )
+    return {
+        "model": None,
+        "route": "sql",
+        "answer": answer,
+        "sql": result.sql,
+        "rows": result.rows,
+        "sources": [],
+        "missing": [],
+    }
 
 # Messages that are clearly small talk get an instant reply without any model call.
 _GREETING = re.compile(
@@ -98,6 +148,8 @@ Choose route:
   general-knowledge questions. For off-topic requests, say politely that you can only help with the store's
   customers, orders, products, revenue and policies, and suggest one example question.
   If a message mixes small talk with a real store question, ignore the small talk and route the question.
+- Questions about what data exists (e.g. "what kinds of products do you sell?", "which cities are customers
+  from?") are data questions: use "sql" and query the values (e.g. SELECT DISTINCT category FROM products).
 
 SQL rules: exactly one PostgreSQL SELECT statement. Only tables customers, products, orders, order_items.
 No comments, no semicolons, no functions other than ordinary aggregates/date/string functions.
@@ -247,6 +299,8 @@ def answer_question(user: User, question: str, model_key: str | None) -> dict:
     question = question.strip()
     if not question:
         return _chat_response(None, "Please type a question about the store's orders, customers, products or policies.")
+    if is_overview_question(question):          # "what's in the database?": live counts, no model call
+        return database_overview(user)
     canned = small_talk_reply(question)
     if canned:                                   # "hi", "thanks", "help": instant reply, no model call, no key needed
         return _chat_response(None, canned)

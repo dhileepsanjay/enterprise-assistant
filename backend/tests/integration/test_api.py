@@ -386,3 +386,19 @@ def test_stale_worker_cannot_overwrite_newer_attempt(client):
         n = conn.execute("SELECT COUNT(*) AS n FROM chunks WHERE document_id = %s", (row["id"],)).fetchone()["n"]
         conn.execute("UPDATE documents SET status = 'failed', locked_at = NULL WHERE id = %s", (row["id"],))
     assert doc == {"status": "processing", "attempts": 2} and n == 0
+
+
+@pytest.mark.parametrize("msg", ["What's in the database?", "which tables do you have?", "describe the data"])
+def test_database_overview_uses_live_counts_without_model(client, fake_llm, msg):
+    r = client.post("/ask", headers=ALICE, json={"question": msg})          # no model key needed
+    d = r.json()
+    assert r.status_code == 200 and d["route"] == "sql"
+    with db.admin_pool.connection() as conn:
+        expected = conn.execute(
+            "SELECT (SELECT COUNT(*) FROM customers) AS customers, (SELECT COUNT(*) FROM products) AS products, "
+            "(SELECT COUNT(*) FROM orders) AS orders, (SELECT COUNT(*) FROM order_items) AS order_items"
+        ).fetchone()
+    assert d["rows"] == [dict(expected)] and expected["customers"] == 2000
+    assert d["sql"].startswith("SELECT * FROM (") and "COUNT(*) FROM customers" in d["sql"]
+    assert "customers (2,000 rows)" in d["answer"] and "refund-policy.txt" in d["answer"]
+    assert fake_llm.calls == []

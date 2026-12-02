@@ -45,7 +45,7 @@ Stop with `Ctrl+C`. Run `docker compose down -v` to delete the data and start fr
 **Automated tests** (no model key needed). With the app running, in a second terminal:
 
 ```bash
-docker compose exec api python -m pytest -q        # 123 tests, about 15 s
+docker compose exec api python -m pytest -q        # 142 tests, about 15 s
 ```
 
 | Port | Used by |
@@ -181,6 +181,13 @@ questions. `sql` is `null`, and `rows`, `sources` and `missing` are empty for th
 - Other small talk or off-topic requests ("capital of France?", "write a poem") are classified by the planner.
   It replies in one to three friendly sentences that say what the assistant covers. It is told never to state
   store facts or answer general-knowledge questions in that reply.
+
+**"What's in the database?"** and similar phrasings ("which tables do you have?", "describe the data") get an
+overview of the four tables. It says what each table holds and gives **live row counts**, fetched by a real query
+that goes through the same validator and read-only role. It also lists the documents the user can search.
+It returns `route: "sql"` with that SQL and its row, needs no model call, and works before a model key is set.
+The database's system tables are never exposed: the overview is a fixed description, and the validator still
+blocks `information_schema` and `pg_catalog`.
 
 The eight sample questions are unaffected: they still route to `sql`, `documents` or `hybrid`.
 
@@ -465,17 +472,18 @@ validator and the read-only role:
 ## Tests
 
 ```bash
-docker compose exec api python -m pytest -q     # or: make test. 123 tests, about 15 s, no model key needed
+docker compose exec api python -m pytest -q     # or: make test. 142 tests, about 15 s, no model key needed
 ```
 
-- **Unit tests** ([backend/tests/unit](backend/tests/unit)), 75 tests:
+- **Unit tests** ([backend/tests/unit](backend/tests/unit)), 91 tests:
   - the SQL validator: writes, multiple statements, hidden comments, blocked tables, schemas and functions, `SELECT INTO`, `FOR UPDATE`, dollar quoting, a CTE wrapping a `DELETE`, and so on
   - the chunker and the sanitising of search queries
   - the model client: OpenAI vs OpenRouter routing, the output-token cap, mapping of every provider error status,
     errors returned with HTTP 200, JSON wrapped in ``` fences, and rejection of non-JSON output
   - helpers: SQL code-fence stripping, duplicate column names, upload filename sanitising
   - small talk: greetings/thanks/help are recognised, and real questions ("hi, how many orders…") are not
-- **Integration tests** ([backend/tests/integration](backend/tests/integration)), 48 tests, run against the real app and
+  - "what's in the database?" phrasings are recognised, and normal questions ("what is in order 5?") are not
+- **Integration tests** ([backend/tests/integration](backend/tests/integration)), 51 tests, run against the real app and
   database with only the model call faked:
   - **Auth:** user key missing or invalid; model key missing or invalid; model rate limit, 5xx and timeout mapping. The key never leaks into responses or logs.
   - **Routes:** `sql`, `documents` and `hybrid` all return the right shape and values (for example Q1 = 4, Q6 = 242).
@@ -486,7 +494,8 @@ docker compose exec api python -m pytest -q     # or: make test. 123 tests, abou
   - **Uploads:** the upload lifecycle, duplicate detection, cross-user isolation in both the API and search (keyword and vector), PDF extraction, bad-file rejection, a PDF with no text, crash recovery, and giving up after the maximum number of attempts.
   - **Vector search** finds paraphrases, and an irrelevant question retrieves nothing.
   - **Chatbot:** "hi"/"help"/"thanks" answer instantly without a model call or key; off-topic questions get
-    the planner's chat reply with no data; a greeting followed by a real question is still answered from data.
+    the planner's chat reply with no data; a greeting followed by a real question is still answered from data; "what's in the database?"
+    returns live row counts through the read-only role.
   - **Regressions from the bug sweep:** duplicate column names are kept, SQL in code fences runs,
     short questions get a readable error, upload filenames are sanitised, and a stale worker whose lease
     expired cannot overwrite the attempt that replaced it.

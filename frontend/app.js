@@ -14,6 +14,7 @@
     ["hybrid", "How many distinct customers in Hyderabad have at least one pending order, and within how many business days must a pending order be dispatched?"],
     ["hybrid", "What is the total revenue from products covered by the premium warranty, and how long does that warranty last?"],
     ["hybrid", "How many days of annual leave does customer Rahul Sharma earn from his orders?"],
+    ["sql", "What's in the database?"],
   ];
 
   // ---------------- small DOM helper ----------------
