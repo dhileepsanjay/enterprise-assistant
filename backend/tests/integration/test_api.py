@@ -325,7 +325,7 @@ def test_greetings_get_instant_reply_without_model_or_key(client, fake_llm, msg)
     r = client.post("/ask", headers=ALICE, json={"question": msg})       # no model key at all
     d = r.json()
     assert r.status_code == 200 and d["route"] == "chat"
-    assert "store assistant" in d["answer"] and "Rahul Sharma" in d["answer"]     # capabilities + example
+    assert "Enterprise Assistant" in d["answer"] and "Rahul Sharma" in d["answer"]   # capabilities + example
     assert d["sql"] is None and d["rows"] == [] and d["sources"] == [] and d["missing"] == []
     assert fake_llm.calls == []                                           # no model call, no cost
 
@@ -402,3 +402,87 @@ def test_database_overview_uses_live_counts_without_model(client, fake_llm, msg)
     assert d["sql"].startswith("SELECT * FROM (") and "COUNT(*) FROM customers" in d["sql"]
     assert "customers (2,000 rows)" in d["answer"] and "refund-policy.txt" in d["answer"]
     assert fake_llm.calls == []
+
+
+# ---------------------------------------------------------------- chat history
+
+def _say(client, headers, question, conversation_id=None):
+    body = {"question": question}
+    if conversation_id:
+        body["conversation_id"] = conversation_id
+    return client.post("/ask", headers=headers, json=body)
+
+
+def test_chat_history_is_saved_and_continued(client, fake_llm):
+    first = _say(client, ALICE, "hi").json()
+    cid = first["conversation_id"]
+    fake_llm.plan = {"route": "sql", "sql": Q1_SQL, "doc_query": None}
+    fake_llm.answer = {"answer": "4 orders (database).", "cited": [], "missing": []}
+    second = _say(client, {**ALICE, **MODEL}, "How many orders did Rahul Sharma place?", cid).json()
+    assert second["conversation_id"] == cid
+
+    listed = client.get("/conversations", headers=ALICE).json()["conversations"]
+    mine = next(c for c in listed if c["id"] == cid)
+    assert mine["title"] == "hi" and mine["message_count"] == 2
+    assert listed[0]["id"] == cid                                  # most recently updated first
+
+    conv = client.get(f"/conversations/{cid}", headers=ALICE).json()
+    assert [m["question"] for m in conv["messages"]] == ["hi", "How many orders did Rahul Sharma place?"]
+    assert conv["messages"][1]["response"]["rows"] == [{"orders": 4}]
+    assert conv["messages"][1]["response"]["route"] == "sql"
+
+
+def test_new_question_without_id_starts_a_new_chat(client):
+    a = _say(client, ALICE, "hello").json()["conversation_id"]
+    b = _say(client, ALICE, "hello").json()["conversation_id"]
+    assert a != b
+
+
+def test_users_cannot_see_or_use_each_others_chats(client):
+    cid = _say(client, ALICE, "hi").json()["conversation_id"]
+    assert cid not in [c["id"] for c in client.get("/conversations", headers=BOB).json()["conversations"]]
+    assert client.get(f"/conversations/{cid}", headers=BOB).status_code == 404
+    assert client.delete(f"/conversations/{cid}", headers=BOB).status_code == 404
+    r = _say(client, BOB, "hi", cid)                                # can't write into Alice's chat
+    assert r.status_code == 404
+    assert len(client.get(f"/conversations/{cid}", headers=ALICE).json()["messages"]) == 1
+
+
+def test_delete_chat_removes_messages(client):
+    cid = _say(client, ALICE, "hi").json()["conversation_id"]
+    assert client.delete(f"/conversations/{cid}", headers=ALICE).status_code == 204
+    assert client.get(f"/conversations/{cid}", headers=ALICE).status_code == 404
+    with db.admin_pool.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) AS n FROM messages WHERE conversation_id = %s", (cid,)).fetchone()["n"] == 0
+
+
+def test_bad_conversation_id_is_404(client):
+    assert client.get("/conversations/not-a-uuid", headers=ALICE).status_code == 404
+    assert _say(client, ALICE, "hi", "00000000-0000-0000-0000-000000000000").status_code == 404
+
+
+def test_failed_question_creates_no_empty_chat(client, fake_llm):
+    before = len(client.get("/conversations", headers=ALICE).json()["conversations"])
+    r = _say(client, ALICE, "How many orders are there?")             # no model key -> 400
+    assert r.status_code == 400
+    assert len(client.get("/conversations", headers=ALICE).json()["conversations"]) == before
+
+
+def test_model_key_is_never_stored_in_history(client, fake_llm):
+    secret = "sk-history-secret-123"
+    fake_llm.plan = {"route": "sql", "sql": Q1_SQL, "doc_query": None}
+    fake_llm.answer = {"answer": "4 orders (database).", "cited": [], "missing": []}
+    r = client.post("/ask", headers={**ALICE, "X-Model-Api-Key": secret}, json={"question": "Rahul's orders?"})
+    assert r.status_code == 200
+    with db.admin_pool.connection() as conn:
+        hits = conn.execute(
+            "SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conversation_id "
+            "WHERE m.response::text LIKE %s OR m.question LIKE %s OR c.title LIKE %s",
+            (f"%{secret}%", f"%{secret}%", f"%{secret}%")).fetchone()["n"]
+    assert hits == 0
+
+
+def test_history_keeps_column_order(client):
+    cid = _say(client, ALICE, "What's in the database?").json()["conversation_id"]
+    row = client.get(f"/conversations/{cid}", headers=ALICE).json()["messages"][0]["response"]["rows"][0]
+    assert list(row) == ["customers", "products", "orders", "order_items"]

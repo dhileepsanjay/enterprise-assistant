@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Enterprise Assistant</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Ctext x='16' y='21' font-size='13' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='700'%3EEA%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <div class="app">
@@ -21,14 +21,32 @@
 
       <button id="new-chat" class="btn ghost full">+ New chat</button>
 
-      <section class="side-section">
-        <div class="side-title">
+      <section class="side-section chats-section">
+        <div class="side-title">Recent chats</div>
+        <ul id="chats" class="chats"></ul>
+        <p id="chats-empty" class="hint">Your chats will appear here.</p>
+      </section>
+
+      <details class="side-section collapsible" id="docs-panel">
+        <summary class="side-title">Documents <span id="docs-count" class="count"></span></summary>
+        <form id="upload-form" class="upload">
+          <label for="file" class="dropzone" id="dropzone">
+            <span>Drop a PDF/TXT here or <u>browse</u></span>
+            <input type="file" id="file" accept=".pdf,.txt,application/pdf,text/plain">
+          </label>
+        </form>
+        <p id="upload-msg" class="hint"></p>
+        <ul id="docs" class="docs"></ul>
+      </details>
+
+      <details class="side-section collapsible" id="settings-panel">
+        <summary class="side-title">
           Settings
           <span class="key-status">
             <span id="user-key-badge" class="dot off" title="User key"></span>
             <span id="model-key-badge" class="dot off" title="Model key"></span>
           </span>
-        </div>
+        </summary>
         <form id="settings-form" autocomplete="off">
           <label for="user-key">User key <span id="user-key-state" class="state off">not set</span></label>
           <input id="user-key" type="text" placeholder="alice-test-key-123" spellcheck="false">
@@ -40,21 +58,9 @@
           </div>
           <p id="settings-msg" class="hint"></p>
           <p class="hint">Keys live in this tab's <code>sessionStorage</code> only. The model key is sent per request
-            and never stored on the server.</p>
+            and never stored on the server. Chats are saved on the server for your user only.</p>
         </form>
-      </section>
-
-      <section class="side-section grow">
-        <div class="side-title">Documents</div>
-        <form id="upload-form" class="upload">
-          <label for="file" class="dropzone" id="dropzone">
-            <span>Drop a PDF/TXT here or <u>browse</u></span>
-            <input type="file" id="file" accept=".pdf,.txt,application/pdf,text/plain">
-          </label>
-        </form>
-        <p id="upload-msg" class="hint"></p>
-        <ul id="docs" class="docs"></ul>
-      </section>
+      </details>
     </aside>
 
     <!-- ============ CHAT ============ -->
@@ -79,11 +85,11 @@
           maxlength="1000"></textarea>
         <button id="send" type="submit" class="btn send" aria-label="Send">➤</button>
       </form>
-      <div class="footnote">Each question is answered independently. Answers cite the SQL and document excerpts they used.</div>
+      <div class="footnote">Chats are saved to your history. Each question is answered on its own, citing the SQL and excerpts it used.</div>
     </main>
   </div>
 
-  <script src="config.js?v=6"></script>
-  <script src="app.js?v=6"></script>
+  <script src="config.js?v=8"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

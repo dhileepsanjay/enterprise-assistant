@@ -120,7 +120,7 @@
     const parts = [
       el("div", { class: "bubble-head" },
         el("span", { class: "route route-" + d.route, text: d.route }),
-        el("span", { text: `${seconds.toFixed(1)}s` })),
+        el("span", { text: seconds == null ? "" : `${seconds.toFixed(1)}s` })),
       formatAnswer(d.answer),
     ];
     if (d.missing && d.missing.length) {
@@ -156,8 +156,10 @@
     const pending = addBot(el("div", { class: "typing" }, el("span"), el("span"), el("span")));
     const t0 = performance.now();
     try {
-      const data = await api("/ask", { method: "POST", body: { question }, needsModel: true });
+      const data = await api("/ask", { method: "POST", body: { question, conversation_id: currentChat }, needsModel: true });
       pending.querySelector(".bubble").replaceChildren(...renderAnswer(data, (performance.now() - t0) / 1000));
+      if (data.conversation_id && data.conversation_id !== currentChat) setCurrentChat(data.conversation_id);
+      loadChats();
     } catch (err) {
       pending.classList.add("error");
       pending.querySelector(".bubble").replaceChildren(el("div", { text: "⚠ " + err.message }));
@@ -177,11 +179,71 @@
     $("suggestions").append(el("button", { class: "chip", type: "button", onclick: () => send(q) },
       el("span", { class: "tag", style: `color: var(--${route})`, text: `${i + 1} · ${route}` }), q)));
 
-  $("new-chat").addEventListener("click", () => {
+  // ---------------- chat history (stored on the server, per user) ----------------
+  let currentChat = store.get("chatId") || null;
+
+  function setCurrentChat(id) {
+    currentChat = id || null;
+    store.set("chatId", currentChat || "");
+    document.querySelectorAll("#chats li").forEach((li) => li.classList.toggle("active", li.dataset.id === currentChat));
+  }
+
+  function clearMessages() {
     messages.querySelectorAll(".msg").forEach((m) => m.remove());
     $("welcome").style.display = "";
+  }
+
+  function newChat() {
+    if (busy) return;
+    setCurrentChat(null);
+    clearMessages();
     input.focus();
-  });
+  }
+
+  async function loadChats() {
+    if (!userKey()) { $("chats").replaceChildren(); $("chats-empty").style.display = ""; return; }
+    try {
+      const { conversations } = await api("/conversations");
+      $("chats").replaceChildren(...conversations.map((c) =>
+        el("li", { "data-id": c.id, class: c.id === currentChat ? "active" : "", title: c.title,
+                   onclick: () => openChat(c.id) },
+          el("span", { class: "ctitle", text: c.title }),
+          el("button", { class: "cdel", type: "button", title: "Delete chat", "aria-label": "Delete chat",
+                         onclick: (e) => { e.stopPropagation(); deleteChat(c.id, c.title); } }, "×"))));
+      $("chats-empty").style.display = conversations.length ? "none" : "";
+    } catch { /* the list is a convenience; errors show up on the next action */ }
+  }
+
+  async function openChat(id) {
+    if (busy) return;
+    try {
+      const conv = await api(`/conversations/${id}`);
+      clearMessages();
+      if (conv.messages.length) $("welcome").style.display = "none";
+      conv.messages.forEach((m) => {
+        messages.append(el("div", { class: "msg user" }, el("div", { class: "bubble", text: m.question })));
+        addBot(renderAnswer(m.response, null));
+      });
+      setCurrentChat(conv.id);
+      $("sidebar").classList.remove("open");
+      scrollDown();
+    } catch (err) {
+      if (id === currentChat) setCurrentChat(null);   // deleted or not ours any more
+      loadChats();
+      addBot(el("div", { text: "⚠ " + err.message }), "error");
+    }
+  }
+
+  async function deleteChat(id, title) {
+    if (!confirm(`Delete the chat "${title}"?`)) return;
+    try {
+      await api(`/conversations/${id}`, { method: "DELETE" });
+      if (id === currentChat) newChat();
+      loadChats();
+    } catch (err) { alert(err.message); }
+  }
+
+  $("new-chat").addEventListener("click", newChat);
 
   // ---------------- settings ----------------
   $("user-key").value = userKey();
@@ -196,7 +258,12 @@
     try {
       const me = await api("/me");
       msg.textContent = `Saved. Signed in as ${me.name}.` + (modelKey() ? "" : " Add an OpenAI API key to ask questions.");
-      loadDocs();
+      if (store.get("chatUser") !== me.name) {   // switched user: their own history, not the previous user's
+        store.set("chatUser", me.name);
+        setCurrentChat(null); clearMessages();
+      }
+      loadDocs(); loadChats();
+      if (modelKey()) $("settings-panel").open = false;
     } catch (err) {
       msg.className = "hint error"; msg.textContent = err.message;
     }
@@ -206,6 +273,7 @@
     $("user-key").value = ""; $("model-key").value = "";
     $("settings-msg").className = "hint"; $("settings-msg").textContent = "Keys cleared.";
     $("docs").replaceChildren();
+    store.set("chatUser", ""); setCurrentChat(null); clearMessages(); loadChats();
     renderKeyStatus();
   });
 
@@ -218,6 +286,7 @@
     try {
       const { documents } = await api("/documents");
       renderDocs(documents);
+      $("docs-count").textContent = documents.length ? String(documents.length) : "";
       if ($("upload-msg").classList.contains("error")) {   // the server is reachable again: clear the old error
         $("upload-msg").className = "hint"; $("upload-msg").textContent = "";
       }
@@ -267,6 +336,9 @@
 
   // ---------------- start ----------------
   renderKeyStatus();
+  $("settings-panel").open = !userKey() || !modelKey();   // open settings until both keys are set
   loadDocs();
+  loadChats();
+  if (currentChat && userKey()) openChat(currentChat);    // reload keeps the open chat
   if (!userKey()) $("user-key").focus(); else input.focus();
 })();

@@ -22,6 +22,24 @@ code { background: rgba(127,127,127,.15); padding: 0 4px; border-radius: 4px; fo
 .brand-sub { font-size: 12px; color: var(--side-muted); }
 .side-section { background: var(--side-2); border-radius: 10px; padding: 12px; }
 .side-section.grow { flex: 1 1 auto; min-height: 220px; display: flex; flex-direction: column; overflow: hidden; }
+.chats-section { flex: 1 1 auto; min-height: 140px; display: flex; flex-direction: column; overflow: hidden; }
+.chats { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; scrollbar-width: thin; scrollbar-color: #4b5563 transparent; }
+.chats li { display: flex; align-items: center; gap: 6px; padding: 7px 8px; border-radius: 7px; cursor: pointer; font-size: 13px; }
+.chats li:hover { background: rgba(255,255,255,.06); }
+.chats li.active { background: rgba(37,99,235,.35); }
+.chats .ctitle { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chats .cdel { background: none; border: 0; color: var(--side-muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; visibility: hidden; }
+.chats li:hover .cdel, .chats li.active .cdel { visibility: visible; }
+.chats .cdel:hover { color: #f87171; }
+details.collapsible { flex-shrink: 0; }
+details.collapsible > summary { list-style: none; cursor: pointer; margin-bottom: 0; justify-content: flex-start; gap: 6px; }
+details.collapsible > summary .key-status, details.collapsible > summary .count { margin-left: auto; }
+details.collapsible > summary::-webkit-details-marker { display: none; }
+details.collapsible > summary::before { content: "▸"; }
+details.collapsible[open] > summary::before { content: "▾"; }
+details.collapsible[open] > summary { margin-bottom: 6px; }
+.side-title .count { margin-left: auto; margin-right: 0; font-weight: 400; text-transform: none; letter-spacing: 0; }
+#docs-panel .docs { max-height: 220px; }
 .side-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--side-muted);
   display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .key-status { display: flex; gap: 5px; }
@@ -103,13 +121,14 @@ code { background: rgba(127,127,127,.15); padding: 0 4px; border-radius: 4px; fo
 .missing strong { display: block; margin-bottom: 2px; }
 .missing ul { margin: 0; padding-left: 18px; }
 
-details { margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; background: #fafafa; }
-details summary { cursor: pointer; padding: 6px 10px; font-size: 13px; font-weight: 600; color: var(--muted); list-style: none; }
-details summary::before { content: "▸ "; } details[open] summary::before { content: "▾ "; }
-details > .content { padding: 0 10px 10px; }
+/* collapsible SQL / rows / excerpts inside answer bubbles (scoped so the sidebar panels aren't affected) */
+.bubble details { margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; background: #fafafa; }
+.bubble details summary { cursor: pointer; padding: 6px 10px; font-size: 13px; font-weight: 600; color: var(--muted); list-style: none; }
+.bubble details summary::before { content: "▸ "; } .bubble details[open] summary::before { content: "▾ "; }
+.bubble details > .content { padding: 0 10px 10px; }
 pre { margin: 0; background: #0f172a; color: #e2e8f0; padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 12px; white-space: pre-wrap; }
-details.rejected { border-color: #fecaca; background: #fef2f2; }
-details.rejected summary { color: var(--bad); }
+.bubble details.rejected { border-color: #fecaca; background: #fef2f2; }
+.bubble details.rejected summary { color: var(--bad); }
 .table-wrap { overflow-x: auto; max-height: 320px; overflow-y: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 12px; background: #fff; }
 th, td { border-bottom: 1px solid var(--border); padding: 5px 8px; text-align: left; white-space: nowrap; }

@@ -11,7 +11,7 @@ documents**, or in both. It answers only from what it actually retrieved, and it
 | Document search | Hybrid: Postgres full-text search plus pgvector embeddings, merged with reciprocal rank fusion |
 | Embeddings | Local model `BAAI/bge-small-en-v1.5` (fastembed, ONNX, CPU), baked into the Docker image. **Needs no API key.** |
 | Answering model | `gpt-4o-mini` via **OpenAI or OpenRouter**, picked automatically from the key you paste into the UI |
-| Frontend | Chat-style UI in plain HTML, CSS and JS, served by the same FastAPI app |
+| Frontend | Chat-style UI in plain HTML, CSS and JS, served by the same FastAPI app, with saved chat history per user |
 
 The original assignment brief is in [docs/ASSIGNMENT.md](docs/ASSIGNMENT.md).
 
@@ -45,7 +45,7 @@ Stop with `Ctrl+C`. Run `docker compose down -v` to delete the data and start fr
 **Automated tests** (no model key needed). With the app running, in a second terminal:
 
 ```bash
-docker compose exec api python -m pytest -q        # 142 tests, about 15 s
+docker compose exec api python -m pytest -q        # 150 tests, about 15 s
 ```
 
 | Port | Used by |
@@ -152,6 +152,11 @@ curl -s http://localhost:8000/documents/<id> -H "Authorization: Bearer bob-test-
 curl -s http://localhost:8000/documents -H "Authorization: Bearer alice-test-key-123"  # my docs + shared policies
 curl -s http://localhost:8000/me        -H "Authorization: Bearer alice-test-key-123"  # check a user key
 curl -s http://localhost:8000/health
+
+# Chat history (per user). /ask returns "conversation_id"; send it back to continue the same chat.
+curl -s http://localhost:8000/conversations        -H "Authorization: Bearer alice-test-key-123"  # recent chats
+curl -s http://localhost:8000/conversations/<id>   -H "Authorization: Bearer alice-test-key-123"  # one chat
+curl -s -X DELETE http://localhost:8000/conversations/<id> -H "Authorization: Bearer alice-test-key-123"
 ```
 
 Example `/ask` response (sample question 6):
@@ -299,7 +304,29 @@ chunks (
 INDEX chunks_tsv_idx ON chunks USING GIN (tsv)
 INDEX chunks_embedding_hnsw_idx ON chunks USING HNSW (embedding vector_cosine_ops)
 INDEX chunks_owner_idx ON chunks (owner_id)
+
+-- chat history (003_conversations.sql)
+conversations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,                         -- the first question, shortened to 60 characters
+  created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ
+)
+INDEX conversations_user_updated_idx ON conversations (user_id, updated_at DESC)   -- "my recent chats"
+
+messages (
+  id BIGSERIAL PRIMARY KEY,
+  conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  question TEXT NOT NULL,
+  response JSON NOT NULL,                      -- the /ask response; JSON (not JSONB) keeps row column order
+  created_at TIMESTAMPTZ
+)
+INDEX messages_conversation_idx ON messages (conversation_id, id)                  -- "open a chat"
 ```
+
+**Chat history.** A chat is only stored after its first answer succeeds, so failed requests don't leave
+empty chats. Only the question and the returned answer are stored, never the model key; a test checks that.
+Every query filters on the user, and another user's chat returns 404 for reading, continuing and deleting.
 
 **Read-only role** `assistant_ro` (created by `db.ensure_readonly_role()`; the password comes from `READONLY_DB_PASSWORD`):
 
@@ -456,8 +483,9 @@ validator and the read-only role:
 
 ## 9. Not finished / next steps
 
-- **Conversation memory.** Each chat message is answered independently, so a follow-up like "and Mumbai?" doesn't
-  know the previous question. The next step is to send the last question and its plan to the planner.
+- **Follow-up context.** Chats are saved and can be reopened, but each message is still answered on its own,
+  so a follow-up like "and Mumbai?" doesn't use the previous question. The next step is to send the last
+  question and its plan (already stored in `messages`) to the planner.
 - **Async I/O.** Endpoints are synchronous, which keeps them simple to read; see the scale note.
 - **Answer verification.** A cheap post-check that every number in the answer appears in the rows or the cited
   excerpts would catch the remaining hallucination cases.
@@ -472,7 +500,7 @@ validator and the read-only role:
 ## Tests
 
 ```bash
-docker compose exec api python -m pytest -q     # or: make test. 142 tests, about 15 s, no model key needed
+docker compose exec api python -m pytest -q     # or: make test. 150 tests, about 15 s, no model key needed
 ```
 
 - **Unit tests** ([backend/tests/unit](backend/tests/unit)), 91 tests:
@@ -483,7 +511,7 @@ docker compose exec api python -m pytest -q     # or: make test. 142 tests, abou
   - helpers: SQL code-fence stripping, duplicate column names, upload filename sanitising
   - small talk: greetings/thanks/help are recognised, and real questions ("hi, how many orders…") are not
   - "what's in the database?" phrasings are recognised, and normal questions ("what is in order 5?") are not
-- **Integration tests** ([backend/tests/integration](backend/tests/integration)), 51 tests, run against the real app and
+- **Integration tests** ([backend/tests/integration](backend/tests/integration)), 59 tests, run against the real app and
   database with only the model call faked:
   - **Auth:** user key missing or invalid; model key missing or invalid; model rate limit, 5xx and timeout mapping. The key never leaks into responses or logs.
   - **Routes:** `sql`, `documents` and `hybrid` all return the right shape and values (for example Q1 = 4, Q6 = 242).
@@ -496,6 +524,9 @@ docker compose exec api python -m pytest -q     # or: make test. 142 tests, abou
   - **Chatbot:** "hi"/"help"/"thanks" answer instantly without a model call or key; off-topic questions get
     the planner's chat reply with no data; a greeting followed by a real question is still answered from data; "what's in the database?"
     returns live row counts through the read-only role.
+  - **Chat history:** chats are saved and continued with `conversation_id`, listed newest first, reopened with
+    column order intact, and deleted with their messages. Users can't read, continue or delete each other's
+    chats. A failed question creates no chat, and the model key never appears in stored history.
   - **Regressions from the bug sweep:** duplicate column names are kept, SQL in code fences runs,
     short questions get a readable error, upload filenames are sanitised, and a stale worker whose lease
     expired cannot overwrite the attempt that replaced it.

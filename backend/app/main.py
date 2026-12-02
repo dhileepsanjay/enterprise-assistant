@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, db, ingest
+from . import config, conversations, db, ingest
 from .ask import answer_question
 from .auth import User, current_user, optional_model_key
 from .errors import AppError
@@ -40,7 +40,7 @@ if config.CORS_ORIGINS:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=config.CORS_ORIGINS,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "X-Model-Api-Key", "Content-Type"],
     )
 
@@ -82,6 +82,7 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
+    conversation_id: str | None = None          # omit to start a new chat
 
 
 @app.get("/health")
@@ -98,7 +99,29 @@ def me(user: User = Depends(current_user)):
 
 @app.post("/ask")
 def ask(body: AskRequest, user: User = Depends(current_user), key: str | None = Depends(optional_model_key)):
-    return answer_question(user, body.question, key)
+    # An existing chat must belong to this user (checked before any work). A new chat is only created
+    # once the answer succeeded, so failed requests don't leave empty chats in the sidebar.
+    conversation_id = conversations.ensure(user.id, body.conversation_id, body.question) if body.conversation_id else None
+    result = answer_question(user, body.question, key)
+    if conversation_id is None:
+        conversation_id = conversations.ensure(user.id, None, body.question)
+    conversations.add_message(conversation_id, body.question.strip(), result)
+    return {**result, "conversation_id": conversation_id}
+
+
+@app.get("/conversations")
+def list_conversations(user: User = Depends(current_user)):
+    return {"conversations": conversations.list_recent(user.id)}
+
+
+@app.get("/conversations/{conversation_id}")
+def get_conversation(conversation_id: str, user: User = Depends(current_user)):
+    return conversations.get(user.id, conversation_id)
+
+
+@app.delete("/conversations/{conversation_id}", status_code=204)
+def delete_conversation(conversation_id: str, user: User = Depends(current_user)):
+    conversations.delete(user.id, conversation_id)
 
 
 def _public(doc: dict) -> dict:

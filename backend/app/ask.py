@@ -21,7 +21,7 @@ ROUTES = ("sql", "documents", "hybrid", "chat")
 
 # What the assistant can do, used for greetings/help and in the planner's chat replies.
 CAPABILITIES = (
-    "I'm the Northwind Commerce store assistant. I can answer questions about customers, orders, products "
+    "I'm Enterprise Assistant, your store assistant. I can answer questions about customers, orders, products "
     "and revenue from the store database, and about the refund, shipping, warranty, support and employee "
     "leave policies (plus any documents you upload). I only answer from that data, and I'll tell you when "
     "something isn't covered."
@@ -126,7 +126,7 @@ Business rules:
 - "premium warranty" products are products.warranty_tier = 'premium' (likewise 'standard', 'none').
 """.strip()
 
-PLANNER_SYSTEM = f"""You are the query planner for "Northwind Commerce Assistant", a friendly chatbot that answers
+PLANNER_SYSTEM = f"""You are the query planner for "Enterprise Assistant", a friendly chatbot that answers
 questions about the store. You decide where the answer lives and write the database query. You do not answer
 data questions yourself.
 
@@ -176,7 +176,7 @@ REPAIR_SYSTEM = f"""You fix a PostgreSQL SELECT for a store database. Schema:
 Rules: exactly one SELECT, only tables customers, products, orders, order_items, no comments,
 no semicolons. Respond with JSON only: {{"sql": "<SELECT ...>"}}"""
 
-ANSWER_SYSTEM = """You are "Northwind Commerce Assistant", a friendly, professional chatbot for store staff. Reply in
+ANSWER_SYSTEM = """You are "Enterprise Assistant", a friendly, professional chatbot for store staff. Reply in
 natural, conversational sentences (no headings), but use ONLY the evidence in the user message:
 database rows (from the SQL shown) and numbered document excerpts [D1], [D2], ...
 

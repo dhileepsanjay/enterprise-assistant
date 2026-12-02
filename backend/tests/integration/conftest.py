@@ -32,10 +32,14 @@ def client():
         pytest.skip("database not reachable; start it with `make up`")
     from app.main import app
 
+    with psycopg.connect(config.DATABASE_URL) as conn:
+        started = conn.execute("SELECT now()").fetchone()[0]
     with TestClient(app) as c:
         yield c
     with psycopg.connect(config.DATABASE_URL, autocommit=True) as conn:
         conn.execute("DELETE FROM documents WHERE filename LIKE 'itest-%%'")
+        # every /ask in the tests saved a chat; remove them so the test users' sidebars stay clean
+        conn.execute("DELETE FROM conversations WHERE created_at >= %s", (started,))
 
 
 class FakeLLM:
