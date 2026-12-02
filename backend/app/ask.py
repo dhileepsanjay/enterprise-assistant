@@ -13,11 +13,46 @@ import logging
 import re
 
 from . import config, llm, retrieval, sql_guard
-from .auth import User
+from .auth import User, require_model_key
 
 log = logging.getLogger(__name__)
 
-ROUTES = ("sql", "documents", "hybrid")
+ROUTES = ("sql", "documents", "hybrid", "chat")
+
+# What the assistant can do, used for greetings/help and in the planner's chat replies.
+CAPABILITIES = (
+    "I'm the Northwind Commerce store assistant. I can answer questions about customers, orders, products "
+    "and revenue from the store database, and about the refund, shipping, warranty, support and employee "
+    "leave policies (plus any documents you upload). I only answer from that data, and I'll tell you when "
+    "something isn't covered."
+)
+EXAMPLES = (
+    "For example, try: \"How many orders did Rahul Sharma place?\", \"What is the refund window for a "
+    "delivered order?\" or \"What is the total revenue from customers in Hyderabad?\""
+)
+
+# Messages that are clearly small talk get an instant reply without any model call.
+_GREETING = re.compile(
+    r"^\s*(hi+|hello+|hey+|hiya|yo|namaste|hola|good\s+(morning|afternoon|evening|day))"
+    r"(\s+(there|assistant|bot|team))?[\s!.,?]*$", re.IGNORECASE)
+_THANKS = re.compile(r"^\s*(thanks?|thank\s+you|thx|ty|ok(ay)?|cool|great|nice|got\s+it)(\s+\w+)?[\s!.,]*$",
+                     re.IGNORECASE)
+_BYE = re.compile(r"^\s*(bye|goodbye|see\s+you|cya)[\s!.,]*$", re.IGNORECASE)
+_HELP = re.compile(r"^\s*(help|\?|what\s+can\s+you\s+do|who\s+are\s+you|what\s+(do|can)\s+you\s+(do|answer)|"
+                   r"how\s+(do|can)\s+i\s+use\s+(this|you)|what\s+is\s+this)[\s!.?]*$", re.IGNORECASE)
+
+
+def small_talk_reply(message: str) -> str | None:
+    """Canned replies for greetings, thanks, goodbyes and help. None if the message is a real question."""
+    if _GREETING.match(message):
+        return f"Hi! {CAPABILITIES} {EXAMPLES}"
+    if _HELP.match(message):
+        return f"{CAPABILITIES} {EXAMPLES}"
+    if _THANKS.match(message):
+        return "You're welcome! Ask me anything else about orders, customers, products or store policies."
+    if _BYE.match(message):
+        return "Goodbye! Come back any time you have a question about the store."
+    return None
 
 SCHEMA_TEXT = """
 customers(id integer PK, full_name text, email text unique, city text, created_at timestamptz)
@@ -41,8 +76,9 @@ Business rules:
 - "premium warranty" products are products.warranty_tier = 'premium' (likewise 'standard', 'none').
 """.strip()
 
-PLANNER_SYSTEM = f"""You are the query planner for a store assistant. You decide where the answer lives and
-write the database query. You do not answer the question.
+PLANNER_SYSTEM = f"""You are the query planner for "Northwind Commerce Assistant", a friendly chatbot that answers
+questions about the store. You decide where the answer lives and write the database query. You do not answer
+data questions yourself.
 
 SOURCE 1: PostgreSQL store database (read-only). Schema:
 {SCHEMA_TEXT}
@@ -55,6 +91,13 @@ Choose route:
 - "sql": the database alone answers it (counts, sums, lists of customers/orders/products).
 - "documents": the documents alone answer it (policies, rules, procedures).
 - "hybrid": the question needs a fact from the database AND a rule from the documents.
+- "chat": the message is not a question about the store data or policies: small talk ("how are you?"),
+  questions about the assistant itself, or requests outside the store (general knowledge, coding, jokes,
+  weather, news). For "chat", write a short, friendly "reply" (1-3 sentences) in the voice of the assistant.
+  The reply must NOT state any fact about the store, its data or its policies, and must NOT answer
+  general-knowledge questions. For off-topic requests, say politely that you can only help with the store's
+  customers, orders, products, revenue and policies, and suggest one example question.
+  If a message mixes small talk with a real store question, ignore the small talk and route the question.
 
 SQL rules: exactly one PostgreSQL SELECT statement. Only tables customers, products, orders, order_items.
 No comments, no semicolons, no functions other than ordinary aggregates/date/string functions.
@@ -67,10 +110,13 @@ Include the key nouns from the question AND the name of every policy area the an
 recently delivered product -> "refund window warranty manufacturing defect replacement support escalation".
 
 Respond with JSON only:
-{{"route": "sql" | "documents" | "hybrid",
+{{"route": "sql" | "documents" | "hybrid" | "chat",
   "sql": "<SELECT ...>" or null,
   "doc_query": "<keywords>" or null,
-  "reasoning": "<one short sentence>"}}"""
+  "reply": "<only for route chat>" or null,
+  "reasoning": "<one short sentence>"}}
+
+About the assistant (for "chat" replies): {CAPABILITIES}"""
 
 REPAIR_SYSTEM = f"""You fix a PostgreSQL SELECT for a store database. Schema:
 {SCHEMA_TEXT}
@@ -78,7 +124,8 @@ REPAIR_SYSTEM = f"""You fix a PostgreSQL SELECT for a store database. Schema:
 Rules: exactly one SELECT, only tables customers, products, orders, order_items, no comments,
 no semicolons. Respond with JSON only: {{"sql": "<SELECT ...>"}}"""
 
-ANSWER_SYSTEM = """You answer questions for store staff using ONLY the evidence in the user message:
+ANSWER_SYSTEM = """You are "Northwind Commerce Assistant", a friendly, professional chatbot for store staff. Reply in
+natural, conversational sentences (no headings), but use ONLY the evidence in the user message:
 database rows (from the SQL shown) and numbered document excerpts [D1], [D2], ...
 
 Rules:
@@ -106,12 +153,29 @@ def _plan(question: str, titles: list[str], model_key: str) -> dict:
     user = f"Available documents: {', '.join(titles) if titles else '(none)'}\n\nQuestion: {question}"
     plan = llm.chat_json(model_key, PLANNER_SYSTEM, user)
     route = plan.get("route")
+    reply = plan.get("reply") if isinstance(plan.get("reply"), str) else None
     if route not in ROUTES:
         route = "hybrid" if plan.get("sql") and plan.get("doc_query") else ("sql" if plan.get("sql") else "documents")
+    if route == "chat" and not (reply and reply.strip()):
+        reply = f"{CAPABILITIES} {EXAMPLES}"
     return {
         "route": route,
         "sql": plan.get("sql") if isinstance(plan.get("sql"), str) else None,
         "doc_query": plan.get("doc_query") if isinstance(plan.get("doc_query"), str) else None,
+        "reply": reply,
+    }
+
+
+def _chat_response(model_key: str | None, answer: str) -> dict:
+    """Response for the "chat" route: no SQL ran and no document was used."""
+    return {
+        "model": llm.model_label(model_key) if model_key else None,
+        "route": "chat",
+        "answer": answer,
+        "sql": None,
+        "rows": [],
+        "sources": [],
+        "missing": [],
     }
 
 
@@ -179,11 +243,20 @@ def _evidence_message(question: str, route: str, result, excerpts: list[dict]) -
     return "\n\n".join(parts)
 
 
-def answer_question(user: User, question: str, model_key: str) -> dict:
+def answer_question(user: User, question: str, model_key: str | None) -> dict:
     question = question.strip()
+    if not question:
+        return _chat_response(None, "Please type a question about the store's orders, customers, products or policies.")
+    canned = small_talk_reply(question)
+    if canned:                                   # "hi", "thanks", "help": instant reply, no model call, no key needed
+        return _chat_response(None, canned)
+    model_key = require_model_key(model_key)     # every real question needs the user's model key
+
     titles = retrieval.visible_document_titles(user.id)
     plan = _plan(question, titles, model_key)
     route = plan["route"]
+    if route == "chat":                          # small talk / off-topic: friendly reply, no data, no guessing
+        return _chat_response(model_key, plan["reply"])
 
     missing: list[str] = []
     result = None

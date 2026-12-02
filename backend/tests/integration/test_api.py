@@ -318,9 +318,48 @@ def test_fenced_sql_from_planner_runs(client, fake_llm):
     assert d["rows"] == [{"orders": 4}] and "```" not in d["sql"]
 
 
-def test_short_question_gets_readable_error(client):
-    r = client.post("/ask", headers={**ALICE, **MODEL}, json={"question": "hi"})
-    assert r.status_code == 422 and "question" in r.json()["error"]["message"]
+# ---------------------------------------------------------------- chatbot behaviour
+
+@pytest.mark.parametrize("msg", ["hi", "Hello!", "hey there", "good morning", "help", "what can you do?"])
+def test_greetings_get_instant_reply_without_model_or_key(client, fake_llm, msg):
+    r = client.post("/ask", headers=ALICE, json={"question": msg})       # no model key at all
+    d = r.json()
+    assert r.status_code == 200 and d["route"] == "chat"
+    assert "store assistant" in d["answer"] and "Rahul Sharma" in d["answer"]     # capabilities + example
+    assert d["sql"] is None and d["rows"] == [] and d["sources"] == [] and d["missing"] == []
+    assert fake_llm.calls == []                                           # no model call, no cost
+
+
+def test_thanks_and_bye(client, fake_llm):
+    assert "welcome" in client.post("/ask", headers=ALICE, json={"question": "thanks!"}).json()["answer"]
+    assert "Goodbye" in client.post("/ask", headers=ALICE, json={"question": "bye"}).json()["answer"]
+    assert fake_llm.calls == []
+
+
+def test_off_topic_goes_to_planner_chat_route(client, fake_llm):
+    fake_llm.plan = {"route": "chat", "sql": None, "doc_query": None,
+                     "reply": "I can only help with the store's orders, customers, products and policies."}
+    d = ask(client, "What is the capital of France?").json()
+    assert d["route"] == "chat" and "only help with the store" in d["answer"]
+    assert d["sql"] is None and d["sources"] == []
+    assert fake_llm.kinds() == ["plan"]                                   # no retrieval answer, no guessing
+
+
+def test_chat_route_without_reply_falls_back_to_capabilities(client, fake_llm):
+    fake_llm.plan = {"route": "chat", "sql": None, "doc_query": None, "reply": None}
+    d = ask(client, "how are you today my friend").json()
+    assert d["route"] == "chat" and "store assistant" in d["answer"]
+
+
+def test_greeting_plus_real_question_is_not_small_talk(client, fake_llm):
+    fake_llm.plan = {"route": "sql", "sql": Q1_SQL, "doc_query": None}
+    d = ask(client, "hi, how many orders did Rahul Sharma place?").json()
+    assert d["route"] == "sql" and d["rows"] == [{"orders": 4}]
+
+
+def test_blank_question(client, fake_llm):
+    d = client.post("/ask", headers=ALICE, json={"question": "   "}).json()
+    assert d["route"] == "chat" and "type a question" in d["answer"] and fake_llm.calls == []
 
 
 def test_upload_filename_is_sanitised(client):

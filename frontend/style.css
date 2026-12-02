@@ -95,7 +95,9 @@ code { background: rgba(127,127,127,.15); padding: 0 4px; border-radius: 4px; fo
 .answer { white-space: pre-wrap; }
 .bubble-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; color: var(--muted); }
 .route { font-weight: 700; color: #fff; padding: 1px 8px; border-radius: 5px; text-transform: uppercase; font-size: 11px; letter-spacing: .04em; }
-.route.sql { background: var(--sql); } .route.documents { background: var(--docs); } .route.hybrid { background: var(--hybrid); }
+/* route-* names avoid clashing with layout classes such as .chat */
+.route-sql { background: var(--sql); } .route-documents { background: var(--docs); } .route-hybrid { background: var(--hybrid); }
+.route-chat { background: #64748b; }
 
 .missing { margin-top: 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 8px 12px; font-size: 13px; color: var(--warn); }
 .missing strong { display: block; margin-bottom: 2px; }

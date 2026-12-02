@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from . import config, db, ingest
 from .ask import answer_question
-from .auth import User, current_user, model_key
+from .auth import User, current_user, optional_model_key
 from .errors import AppError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -81,7 +81,7 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 # ---------- API ----------
 
 class AskRequest(BaseModel):
-    question: str = Field(min_length=3, max_length=1000)
+    question: str = Field(min_length=1, max_length=1000)
 
 
 @app.get("/health")
@@ -97,7 +97,7 @@ def me(user: User = Depends(current_user)):
 
 
 @app.post("/ask")
-def ask(body: AskRequest, user: User = Depends(current_user), key: str = Depends(model_key)):
+def ask(body: AskRequest, user: User = Depends(current_user), key: str | None = Depends(optional_model_key)):
     return answer_question(user, body.question, key)
 
 

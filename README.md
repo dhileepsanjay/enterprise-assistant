@@ -45,7 +45,7 @@ Stop with `Ctrl+C`. Run `docker compose down -v` to delete the data and start fr
 **Automated tests** (no model key needed). With the app running, in a second terminal:
 
 ```bash
-docker compose exec api python -m pytest -q        # 91 tests, about 15 s
+docker compose exec api python -m pytest -q        # 123 tests, about 15 s
 ```
 
 | Port | Used by |
@@ -172,6 +172,18 @@ Example `/ask` response (sample question 6):
 When the generated SQL was rejected or failed, the response also contains `rejected_sql: {stage, sql, reason}`.
 Errors always have the shape `{"error": {"code": "...", "message": "..."}}`.
 
+**Chatbot behaviour and the extra `chat` route.** The brief defines three routes for questions about the
+data. Because the UI is a chatbot, `/ask` also returns `"route": "chat"` for messages that are not data
+questions. `sql` is `null`, and `rows`, `sources` and `missing` are empty for those messages.
+
+- Greetings, thanks and help ("hi", "what can you do?") get an instant reply with the assistant's capabilities
+  and example questions. There is no model call, and no model key is needed.
+- Other small talk or off-topic requests ("capital of France?", "write a poem") are classified by the planner.
+  It replies in one to three friendly sentences that say what the assistant covers. It is told never to state
+  store facts or answer general-knowledge questions in that reply.
+
+The eight sample questions are unaffected: they still route to `sql`, `documents` or `hybrid`.
+
 ## 3. Architecture
 
 ```
@@ -205,6 +217,11 @@ PostgreSQL 16 + pgvector:  customers, products, orders, order_items (seed) | use
 6. On any error the status becomes `failed`, with a short message.
 
 **`/ask` routes:**
+
+0. **Small talk first (no model call).** Greetings, thanks, goodbyes and "help / what can you do?" are matched
+   by `ask.small_talk_reply()` and answered instantly with what the assistant can do and example questions.
+   They work even before a model key is set. A message that mixes a greeting with a real question
+   ("hi, how many orders…") is treated as a question.
 
 1. **Plan** (model call 1). The model gets the question, the schema and revenue rules, and the *titles* of the
    documents this user can see. It gets **no rows and no document text**. It returns `{route, sql, doc_query}`.
@@ -448,16 +465,17 @@ validator and the read-only role:
 ## Tests
 
 ```bash
-docker compose exec api python -m pytest -q     # or: make test. 91 tests, about 15 s, no model key needed
+docker compose exec api python -m pytest -q     # or: make test. 123 tests, about 15 s, no model key needed
 ```
 
-- **Unit tests** ([backend/tests/unit](backend/tests/unit)), 53 tests:
+- **Unit tests** ([backend/tests/unit](backend/tests/unit)), 75 tests:
   - the SQL validator: writes, multiple statements, hidden comments, blocked tables, schemas and functions, `SELECT INTO`, `FOR UPDATE`, dollar quoting, a CTE wrapping a `DELETE`, and so on
   - the chunker and the sanitising of search queries
   - the model client: OpenAI vs OpenRouter routing, the output-token cap, mapping of every provider error status,
     errors returned with HTTP 200, JSON wrapped in ``` fences, and rejection of non-JSON output
   - helpers: SQL code-fence stripping, duplicate column names, upload filename sanitising
-- **Integration tests** ([backend/tests/integration](backend/tests/integration)), 38 tests, run against the real app and
+  - small talk: greetings/thanks/help are recognised, and real questions ("hi, how many orders…") are not
+- **Integration tests** ([backend/tests/integration](backend/tests/integration)), 48 tests, run against the real app and
   database with only the model call faked:
   - **Auth:** user key missing or invalid; model key missing or invalid; model rate limit, 5xx and timeout mapping. The key never leaks into responses or logs.
   - **Routes:** `sql`, `documents` and `hybrid` all return the right shape and values (for example Q1 = 4, Q6 = 242).
@@ -467,6 +485,8 @@ docker compose exec api python -m pytest -q     # or: make test. 91 tests, about
   - **Database safety:** row limit, statement timeout, and the read-only role refusing writes even in a `READ WRITE` transaction.
   - **Uploads:** the upload lifecycle, duplicate detection, cross-user isolation in both the API and search (keyword and vector), PDF extraction, bad-file rejection, a PDF with no text, crash recovery, and giving up after the maximum number of attempts.
   - **Vector search** finds paraphrases, and an irrelevant question retrieves nothing.
+  - **Chatbot:** "hi"/"help"/"thanks" answer instantly without a model call or key; off-topic questions get
+    the planner's chat reply with no data; a greeting followed by a real question is still answered from data.
   - **Regressions from the bug sweep:** duplicate column names are kept, SQL in code fences runs,
     short questions get a readable error, upload filenames are sanitised, and a stale worker whose lease
     expired cannot overwrite the attempt that replaced it.

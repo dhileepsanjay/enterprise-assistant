@@ -48,9 +48,8 @@
   // ---------------- API ----------------
   async function api(path, { method = "GET", body, form, needsModel = false } = {}) {
     if (!userKey()) throw new Error("Add your user key in Settings (left panel) first.");
-    if (needsModel && !modelKey()) throw new Error("Add your OpenAI API key in Settings (left panel) first.");
     const headers = { Authorization: "Bearer " + userKey() };
-    if (needsModel) headers["X-Model-Api-Key"] = modelKey();
+    if (needsModel && modelKey()) headers["X-Model-Api-Key"] = modelKey();   // server says if it is required
     if (body) headers["Content-Type"] = "application/json";
     let res;
     try {
@@ -119,7 +118,7 @@
   function renderAnswer(d, seconds) {
     const parts = [
       el("div", { class: "bubble-head" },
-        el("span", { class: "route " + d.route, text: d.route }),
+        el("span", { class: "route route-" + d.route, text: d.route }),
         el("span", { text: `${seconds.toFixed(1)}s` })),
       formatAnswer(d.answer),
     ];

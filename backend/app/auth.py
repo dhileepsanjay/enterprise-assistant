@@ -27,6 +27,19 @@ def current_user(authorization: str | None = Header(default=None)) -> User:
     return User(id=row["id"], name=row["name"])
 
 
+def optional_model_key(x_model_api_key: str | None = Header(default=None)) -> str | None:
+    """Like model_key, but None when absent. /ask uses it so greetings work before a key is set."""
+    return x_model_api_key.strip() if x_model_api_key and x_model_api_key.strip() else None
+
+
+def require_model_key(key: str | None) -> str:
+    if not key:
+        raise AppError(
+            400, "model_key_missing", "Missing model API key. Paste your OpenAI API key in Settings (X-Model-Api-Key)."
+        )
+    return key
+
+
 def model_key(x_model_api_key: str | None = Header(default=None)) -> str:
     """The key lives only in this request's scope. It is never stored, logged or echoed."""
     if not x_model_api_key or not x_model_api_key.strip():
